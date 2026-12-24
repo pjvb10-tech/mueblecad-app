@@ -13,7 +13,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 
 /**
  * Cómo se lanza el MCP de esta instalación. Empaquetada: el propio .exe como Node (ELECTRON_RUN_AS_NODE=1) con dist-mcp/mcp.cjs,
- * que se copia a <datos>/mcp/ para tener una ruta estable (el .exe portable se descomprime en una carpeta temporal distinta en cada arranque).
+ * que se copia a <datos>/mcp/ para tener una ruta estable.
  * Sin empaquetar (npm run app): node + tsx desde el repositorio.
  */
 function mcpLaunch() {
@@ -26,10 +26,7 @@ function mcpLaunch() {
     fs.mkdirSync(path.dirname(script), { recursive: true });
     fs.copyFileSync(path.join(__dirname, '..', 'dist-mcp', 'mcp.cjs'), script);
   } catch (e) { console.error('No se pudo copiar el MCP:', e); }
-  // La versión portátil es un lanzador que se descomprime en una carpeta temporal y termina al instante: no sirve como Node por stdio.
-  // Se usa el .exe real (válido solo mientras la app está abierta); con el instalador (MuebleCAD-Setup.exe) la ruta es fija.
-  const temporal = !!process.env.PORTABLE_EXECUTABLE_FILE;
-  return { command: process.execPath, args: [script], env: { MUEBLECAD_DATA: DATA_DIR, ELECTRON_RUN_AS_NODE: '1' }, temporal };
+  return { command: process.execPath, args: [script], env: { MUEBLECAD_DATA: DATA_DIR, ELECTRON_RUN_AS_NODE: '1' } };
 }
 
 function startServer() {

@@ -6,11 +6,11 @@ MuebleCAD incluye un servidor **MCP** (Model Context Protocol) que deja a un age
 
 ### Con la app de escritorio (sin Node ni repositorio)
 
-1. Instala `MuebleCAD-Setup.exe` (o usa la portátil `MuebleCAD.exe`) y ábrela.
+1. Instala `MuebleCAD-Setup.exe` y ábrela.
 2. Pulsa **Conectar Claude** (barra superior): muestra el comando `claude mcp add ...` y la configuración JSON (Claude Desktop, `.mcp.json`) con las rutas reales de tu instalación y de tu carpeta de datos (`Documentos/MuebleCAD`, o `MUEBLECAD_DATA` si la definiste). Copia y pégalo en una terminal.
 3. Abre una sesión nueva del agente y comprueba con `/mcp` que `mueblecad` está conectado.
 
-El servidor MCP va empaquetado en la app (`dist-mcp/mcp.cjs`, generado con esbuild por `npm run dist`). Al arrancar, la app lo copia a `<datos>/mcp/mcp.cjs` (ruta estable) y el comando usa el propio ejecutable como Node: `MuebleCAD.exe` con la variable `ELECTRON_RUN_AS_NODE=1` y esa ruta como argumento, transporte stdio. La versión **portátil** es un lanzador que se descomprime en una carpeta temporal y termina al instante, así que no sirve como Node por stdio: el comando que muestra usa el ejecutable temporal y **solo vale mientras la app está abierta**. Para un registro permanente instala con `MuebleCAD-Setup.exe`.
+El servidor MCP va empaquetado en la app (`dist-mcp/mcp.cjs`, generado con esbuild por `npm run dist`). Al arrancar, la app lo copia a `<datos>/mcp/mcp.cjs` (ruta estable) y el comando usa el propio ejecutable como Node: `MuebleCAD.exe` con la variable `ELECTRON_RUN_AS_NODE=1` y esa ruta como argumento, transporte stdio.
 
 ### Desde el código
 

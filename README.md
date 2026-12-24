@@ -6,7 +6,7 @@ Repositorio: https://github.com/pjvb10-tech/mueblecad-app · Licencia MIT · Est
 
 ## Uso
 
-- **App de escritorio:** `npm.cmd run dist` genera en `release/` el instalador `MuebleCAD-Setup.exe` y la versión portátil `MuebleCAD.exe`. Guardan los datos en `Documentos\MuebleCAD\`. Ambos traen el servidor MCP incluido (no hace falta Node ni el código).
+- **App de escritorio:** `npm.cmd run dist` genera en `release/` el instalador `MuebleCAD-Setup.exe`. Guarda los datos en `Documentos\MuebleCAD\` y trae el servidor MCP incluido (no hace falta Node ni el código).
 - **Modo desarrollo:** `iniciar.bat` o `npm.cmd run dev` y abrir http://localhost:5173 (datos en `data/`).
 - `npm.cmd test` corre las pruebas del núcleo.
 - `npm run typecheck` revisa los tipos (`tsc --noEmit`).
@@ -58,21 +58,20 @@ La misma variable se usa al registrar el servidor MCP (ver más abajo).
 
 ## Mac con chip Apple (M1, M2, M3, M4)
 
-Un programa de Mac solo se puede compilar en un Mac o en los servidores de GitHub; no desde Windows.
+Un programa de Mac solo se puede compilar en un Mac; no desde Windows.
 
-**Opción A, en un Mac** (necesita [Node.js](https://nodejs.org) 20 o superior):
+**En un Mac** (necesita [Node.js](https://nodejs.org) 20 o superior):
 ```
 npm install
-npm run dist:mac        # crea release/MuebleCAD-<versión>-mac-arm64.dmg (y .zip)
+npx vite build && node build/build-mcp.cjs && npx electron-builder --mac --arm64 --publish never   # crea release/MuebleCAD-<versión>-mac-arm64.dmg (y .zip)
 ```
 Para solo probarlo sin instalar nada: `chmod +x iniciar.command` y doble clic en `iniciar.command`.
 
-**Opción B, sin Mac:** sube el proyecto a GitHub, abre la pestaña *Actions* y ejecuta *Compilar apps* (`.github/workflows/build.yml`). Deja el `.dmg` de Mac y el `.exe` de Windows para descargar.
 
 **Primera vez que se abre:** la app lleva firma ad-hoc, sin cuenta de desarrollador de Apple, así que macOS avisa que no puede verificarla. Haz clic derecho sobre MuebleCAD > *Abrir* > *Abrir*, o ejecuta una vez `xattr -cr /Applications/MuebleCAD.app`.
 Los datos se guardan en `~/Documents/MuebleCAD/`. Los atajos usan **Cmd** en vez de Ctrl (Cmd+Z, Cmd+Shift+Z, Cmd+D) y Borrar elimina lo seleccionado.
 Para conectar el agente en Mac: `claude mcp add mueblecad -e MUEBLECAD_DATA=$HOME/Documents/MuebleCAD -- npx tsx /ruta/al/proyecto/server/mcp.ts`.
-Para Mac con Intel, cambia `--arm64` por `--x64` en el script `dist:mac`.
+Para Mac con Intel, cambia `--arm64` por `--x64` en el comando de compilación.
 
 ## Funciones
 
@@ -95,7 +94,7 @@ Para Mac con Intel, cambia `--arm64` por `--x64` en el script `dist:mac`.
 El formato nativo es **`.mcad`**: un JSON de texto UTF-8 (sin comprimir: legible, comparable con diff y sin depender de APIs de compresión) con un envoltorio versionado `{ "formato": "mcad", "version": 1, "project": { ... } }`. El núcleo (`src/core/mcad.ts`) serializa, lee y migra por versión (`MIGRATIONS[n]` convierte de la versión n a la n+1; un archivo de una versión más nueva se rechaza con un mensaje claro). Los `.json` antiguos (el proyecto plano) se siguen importando.
 
 - **Abrir…**, **Guardar** (Ctrl+S) y **Guardar como…** (Ctrl+Mayús+S) en la barra superior; en Proyectos, «Exportar proyecto (.mcad)» e «Importar proyecto…» (acepta .mcad y .json).
-- **App de escritorio**: diálogos nativos; si el proyecto vino de un archivo, **Guardar** reescribe esa ruta (solo rutas elegidas por ti en un diálogo o abiertas con doble clic). El instalador (`MuebleCAD-Setup.exe`) asocia la extensión `.mcad`: doble clic lo abre en la instancia ya abierta (instancia única; también `open-file` en Mac). Con la versión portátil no hay asociación, pero `MuebleCAD.exe archivo.mcad` también lo abre.
+- **App de escritorio**: diálogos nativos; si el proyecto vino de un archivo, **Guardar** reescribe esa ruta (solo rutas elegidas por ti en un diálogo o abiertas con doble clic). El instalador (`MuebleCAD-Setup.exe`) asocia la extensión `.mcad`: doble clic lo abre en la instancia ya abierta (instancia única; también `open-file` en Mac).
 - **Web/servidor**: Abrir con el selector de archivos; Guardar y Guardar como descargan el `.mcad`.
 - El autoguardado en la biblioteca `Documentos/MuebleCAD` no cambia: abrir un `.mcad` lo copia a la biblioteca como proyecto activo.
 - Por MCP: `export_mcad` e `import_mcad`.
@@ -135,7 +134,7 @@ El agente (MCP) puede pedirlo con `save_view` y `request_view_export` (ver docs/
 
 MuebleCAD trae un servidor MCP para que un agente de IA (Claude Code u otro cliente MCP) cree muebles, saque cortes y presupuesto, pruebe acabados de piso y muros y estime cuántas losas comprar. Detalle completo, herramientas y ejemplos en **[docs/mcp.md](docs/mcp.md)**.
 
-**Con la app instalada (sin Node ni repositorio):** abre MuebleCAD, pulsa **Conectar Claude** y copia el comando `claude mcp add ...` que muestra, ya con las rutas reales de tu instalación y de tu carpeta de datos (`Documentos/MuebleCAD`). El propio programa hace de Node (`MuebleCAD.exe` con `ELECTRON_RUN_AS_NODE=1` ejecuta `mcp/mcp.cjs`, que la app copia a tu carpeta de datos). Usa el instalador `MuebleCAD-Setup.exe`: la versión portátil se descomprime en una carpeta temporal distinta en cada arranque y su comando solo vale mientras la app está abierta.
+**Con la app instalada (sin Node ni repositorio):** abre MuebleCAD, pulsa **Conectar Claude** y copia el comando `claude mcp add ...` que muestra, ya con las rutas reales de tu instalación y de tu carpeta de datos (`Documentos/MuebleCAD`). El propio programa hace de Node (`MuebleCAD.exe` con `ELECTRON_RUN_AS_NODE=1` ejecuta `mcp/mcp.cjs`, que la app copia a tu carpeta de datos). Se genera con el instalador `MuebleCAD-Setup.exe` (`npm run dist`).
 
 **Desde el código** (Node.js 20+, repositorio clonado y `npm install`; `MUEBLECAD_DATA` = carpeta con `project.json` y `texturas/`; sin ella usa `data/` del repositorio):
 

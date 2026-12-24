@@ -23,8 +23,7 @@
     "typecheck": "tsc --noEmit",
     "build:web": "vite build",
     "app": "vite build && electron .",
-    "dist": "vite build && node build/build-mcp.cjs && electron-builder --win portable nsis --publish never",
-    "dist:mac": "vite build && node build/build-mcp.cjs && electron-builder --mac --arm64 --publish never",
+    "dist": "vite build && node build/build-mcp.cjs && electron-builder --win nsis --publish never",
     "icon": "electron build/make-icon.cjs",
     "build:mcp": "node build/build-mcp.cjs"
   },
@@ -66,11 +65,8 @@
       "package.json"
     ],
     "win": {
-      "target": "portable",
+      "target": "nsis",
       "signAndEditExecutable": false
-    },
-    "portable": {
-      "artifactName": "MuebleCAD.exe"
     },
     "fileAssociations": [
       {

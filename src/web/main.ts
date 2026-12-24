@@ -956,8 +956,7 @@ function renderMaterials() {
 
 $('connect').onclick = async () => {
   try {
-    const info = await (await fetch('/api/mcp-info')).json() as { claudeCode: string; json: string; dataDir: string; launch: { temporal?: boolean } };
-    $('mcpTemp').style.display = info.launch.temporal ? 'block' : 'none';
+    const info = await (await fetch('/api/mcp-info')).json() as { claudeCode: string; json: string; dataDir: string; launch: unknown };
     $('mcpCode').textContent = info.claudeCode;
     $('mcpJson').textContent = info.json;
     $('mcpData').textContent = info.dataDir;
