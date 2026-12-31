@@ -12,5 +12,5 @@ export default defineConfig({
     exclude: ['@mlightcad/libredwg-web', 'pdfjs-dist'],
   },
   // los motores de CAD son grandes por naturaleza y no se cargan al arrancar
-  build: { chunkSizeWarningLimit: 8000, target: 'es2022' },
+  build: { chunkSizeWarningLimit: 8000, target: 'es2022', rollupOptions: { input: ['index.html', 'foto.html'] } },
 });

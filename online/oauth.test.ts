@@ -109,7 +109,7 @@ test('cliente oficial del SDK de punta a punta: registro dinámico con los tres 
     if (doc) assert.equal(x.info().client_id, doc);
     assert.equal(!!x.info().client_secret, !!meta);
     const { tools } = await x.c.listTools();
-    assert.ok(tools.length >= 25 && tools.length <= 45, String(tools.length));
+    assert.ok(tools.length >= 25 && tools.length <= 50, String(tools.length));
     const r = await x.c.callTool({ name: 'list_projects', arguments: {} }) as any;
     assert.match(r.content[0].text, /"maximo":10/);
     // con el token de acceso perdido, el SDK refresca solo

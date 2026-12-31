@@ -116,10 +116,17 @@ export function crearProyectos(bd: BD, lim: Limites) {
   }
 
   /**
+   * Si el historial ya guardó cómo estaba el proyecto al empezar una tanda de cambios con este mismo motivo. Todo cambio de otro origen archiva con
+   * el suyo, así que si la última versión tiene este, desde entonces nadie más cambió nada.
+   */
+  const enTanda = async (q: Consulta, id: string, motivo: string, minutos: number): Promise<boolean> =>
+    !!(await q("select motivo = $2 and creada > now() - $3 * interval '1 minute' as si from versiones where proyecto_id = $1 order by revision desc limit 1", [id, motivo, minutos]))[0]?.si;
+
+  /**
    * Única puerta para cambiar un proyecto. Lee la última versión con el usuario bloqueado, comprueba que sea la que se vio (`revision`),
    * aplica `cambio`, archiva la anterior y guarda. Si `cambio` lanza, no se escribe nada; si no cambia nada, la revisión no avanza.
    */
-  async function modificar<T>(usuario: string, id: string, o: { revision?: number; motivo: string; siempre?: boolean }, cambio: (e: Estado, q: Consulta) => T | Promise<T>): Promise<{ resultado: T; revision: number; cambiado: boolean }> {
+  async function modificar<T>(usuario: string, id: string, o: { revision?: number; motivo: string; siempre?: boolean; /** Minutos en que los cambios seguidos con este motivo comparten una sola versión del historial. */ tanda?: number }, cambio: (e: Estado, q: Consulta) => T | Promise<T>): Promise<{ resultado: T; revision: number; cambiado: boolean }> {
     return bd.tx(async (q) => {
       await bloquear(q, usuario);
       const p = await propio(q, usuario, id, 'revision, contenido, catalogo, notas');
@@ -136,7 +143,7 @@ export function crearProyectos(bd: BD, lim: Limites) {
         if (Buffer.byteLength(texto) > lim.mcad) throw new Fallo(413, `El proyecto es demasiado grande: el máximo es ${mb(lim.mcad)} sin comprimir.`);
         validar(e.project, lim);
       }
-      if (cambiado) await archivar(q, id, o.motivo);
+      if (cambiado && !(o.tanda && await enTanda(q, id, o.motivo, o.tanda))) await archivar(q, id, o.motivo);
       const ahora = new Date(), d = derivar(e, await texturasDe(q, id), ahora);
       const [n] = await q(
         `update proyectos set nombre = $2, catalogo = $3::jsonb, notas = $4::jsonb, faltan = $5::jsonb, publico = $6, publico_etag = $7, publico_version = $8, actualizado = $9, revision = revision + 1 where id = $1 returning revision`,
@@ -151,8 +158,8 @@ export function crearProyectos(bd: BD, lim: Limites) {
     });
   }
 
-  /** Crea un proyecto si cabe en los topes. `despues` completa dentro de la misma transacción (texturas de una copia). */
-  async function crear(usuario: string, e: Estado, texturas: { archivo: string; hash: string; tipo: string; datos: Uint8Array }[] = []): Promise<string> {
+  /** Crea un proyecto si cabe en los topes, con sus texturas si es una copia. Con `idPropio`, repetir una petición cortada no crea dos. */
+  async function crear(usuario: string, e: Estado, texturas: { archivo: string; hash: string; tipo: string; datos: Uint8Array }[] = [], idPropio?: string): Promise<string> {
     validar(e.project, lim);
     const contenido = comprimir(comoTexto(e.project)), ahora = new Date(), d = derivar(e, texturas, ahora);
     return bd.tx(async (q) => {
@@ -160,8 +167,8 @@ export function crearProyectos(bd: BD, lim: Limites) {
       const [{ n }] = await q('select count(*)::int as n from proyectos where usuario_id = $1', [usuario]);
       if (n >= lim.proyectos) throw new Fallo(409, `Ya tienes ${n} proyectos en línea y el máximo es ${lim.proyectos}. Borra uno que no necesites o reemplaza uno existente; no se ha borrado nada.`);
       const [p] = await q(
-        `insert into proyectos (usuario_id, nombre, contenido, catalogo, notas, faltan, publico, publico_etag, publico_version, creado, actualizado) values ($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $10) returning id`,
-        [usuario, nombreDe(e.project), contenido, JSON.stringify(e.catalogo), JSON.stringify(e.notas), JSON.stringify(d.faltan), d.publico, d.etag, VERSION_PUBLICO, ahora.toISOString()]);
+        `insert into proyectos (usuario_id, nombre, contenido, catalogo, notas, faltan, publico, publico_etag, publico_version, creado, actualizado, id) values ($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $10, coalesce($11::uuid, gen_random_uuid())) returning id`,
+        [usuario, nombreDe(e.project), contenido, JSON.stringify(e.catalogo), JSON.stringify(e.notas), JSON.stringify(d.faltan), d.publico, d.etag, VERSION_PUBLICO, ahora.toISOString(), idPropio ?? null]);
       for (const t of texturas) await q('insert into texturas (proyecto_id, archivo, hash, tipo, datos) values ($1, $2, $3, $4, $5)', [p.id, t.archivo, t.hash, t.tipo, t.datos]);
       await comprobarEspacio(q, usuario, p.id);
       return p.id as string;
@@ -170,10 +177,11 @@ export function crearProyectos(bd: BD, lim: Limites) {
 
   async function listar(usuario: string, id?: string) {
     const filas = await bd.q('select id, nombre, revision, notas, faltan, actualizado from proyectos where usuario_id = $1 and ($2::uuid is null or id = $2::uuid) order by actualizado desc', [usuario, id ?? null]);
-    const enlaces = await bd.q('select e.id, e.proyecto_id, e.etiqueta, e.copia, e.creado, e.caduca, (e.caduca is not null and e.caduca <= now()) as caducado from enlaces e join proyectos p on p.id = e.proyecto_id where p.usuario_id = $1 and e.revocado is null order by e.creado desc', [usuario]);
+    const enlaces = await bd.q('select e.id, e.proyecto_id, e.etiqueta, e.copia, e.comentarios, e.creado, e.caduca, (e.caduca is not null and e.caduca <= now()) as caducado from enlaces e join proyectos p on p.id = e.proyecto_id where p.usuario_id = $1 and e.revocado is null order by e.creado desc', [usuario]);
+    const abiertos = new Map((await bd.q('select c.proyecto_id, count(*)::int as n from comentarios c join proyectos p on p.id = c.proyecto_id where p.usuario_id = $1 and c.hilo_id is null and c.resuelto is null group by 1', [usuario])).map((f) => [f.proyecto_id, f.n as number]));
     const bytes = new Map((await pesos(bd.q, usuario)).map((f) => [f.id, f.bytes]));
     return filas.map((p) => ({
-      id: p.id, nombre: p.nombre, revision: p.revision, notas: p.notas, faltan: p.faltan, actualizado: p.actualizado, bytes: bytes.get(p.id) ?? 0,
+      id: p.id, nombre: p.nombre, revision: p.revision, notas: p.notas, faltan: p.faltan, actualizado: p.actualizado, bytes: bytes.get(p.id) ?? 0, comentarios: abiertos.get(p.id) ?? 0,
       enlaces: enlaces.filter((e) => e.proyecto_id === p.id).map(({ proyecto_id: _, ...e }) => e),
     }));
   }
@@ -214,7 +222,7 @@ export function crearProyectos(bd: BD, lim: Limites) {
     Object.assign(e, { project: parseMcad(descomprimir(v.contenido)), catalogo: parseCatalog(v.catalogo), notas: v.notas });
   });
 
-  const textura = (usuario: string, id: string, t: { archivo: string; tipo: string; datos: Buffer }) => modificar(usuario, id, { motivo: 'Textura', siempre: true }, async (e, q) => {
+  const textura = (usuario: string, id: string, t: { archivo: string; tipo: string; datos: Buffer }, revision?: number) => modificar(usuario, id, { revision, motivo: 'Textura', siempre: true }, async (e, q) => {
     if (!texturasUsadas(e.project, e.catalogo).archivos.includes(t.archivo)) throw new Fallo(422, 'El proyecto no usa esa textura.');
     await q('insert into texturas (proyecto_id, archivo, hash, tipo, datos) values ($1, $2, $3, $4, $5) on conflict (proyecto_id, archivo) do update set hash = excluded.hash, tipo = excluded.tipo, datos = excluded.datos', [id, t.archivo, resumen(t.datos), t.tipo, t.datos]);
   });
@@ -223,14 +231,14 @@ export function crearProyectos(bd: BD, lim: Limites) {
     if (!(await bd.q('delete from proyectos where id = $1 and usuario_id = $2 returning id', [id, usuario])).length) throw new Fallo(404, 'Ese proyecto no existe.');
   }
 
-  async function crearEnlace(usuario: string, id: string, o: { etiqueta: string; dias: number | null; copia?: boolean }): Promise<string> {
+  async function crearEnlace(usuario: string, id: string, o: { etiqueta: string; dias: number | null; copia?: boolean; comentarios?: string }): Promise<string> {
     const token = secreto();
     await bd.tx(async (q) => {
       await bloquear(q, usuario);
       await propio(q, usuario, id, 'id');
       const [{ n }] = await q('select count(*)::int as n from enlaces where proyecto_id = $1 and revocado is null', [id]);
       if (n >= lim.enlaces) throw new Fallo(409, `Este proyecto ya tiene ${n} enlaces. Revoca alguno antes de crear otro.`);
-      await q("insert into enlaces (proyecto_id, token_hash, etiqueta, caduca, copia) values ($1, $2, $3, now() + $4::int * interval '1 day', $5)", [id, resumen(token), o.etiqueta, o.dias, !!o.copia]);
+      await q("insert into enlaces (proyecto_id, token_hash, etiqueta, caduca, copia, comentarios) values ($1, $2, $3, now() + $4::int * interval '1 day', $5, $6)", [id, resumen(token), o.etiqueta, o.dias, !!o.copia, o.comentarios ?? 'cuentas']);
     });
     return token;
   }
@@ -261,8 +269,14 @@ export function crearProyectos(bd: BD, lim: Limites) {
     const p = await propio(bd.q, usuario, id, 'nombre, revision');
     return { nombre: p.nombre, datos: await contenidoDe(id, p.revision) };
   }
+  /** Lo mismo, con su revisión y la huella de su versión pública: con eso empieza la edición en la página. */
+  async function paraEditar(usuario: string, id: string): Promise<{ revision: number; huella: string; datos: Buffer }> {
+    const p = await propio(bd.q, usuario, id, 'revision, publico_etag');
+    return { revision: p.revision, huella: p.publico_etag, datos: await contenidoDe(id, p.revision) };
+  }
+  const huellaDe = async (id: string, revision: number): Promise<string> => (await bd.q('select publico_etag from proyectos where id = $1 and revision = $2', [id, revision]))[0]?.publico_etag ?? '';
   /** Lanza si el proyecto no es del usuario. */
   const exigir = (usuario: string, id: string) => propio(bd.q, usuario, id, 'id');
 
-  return { modificar, crear, listar, exigir, archivo, resumen: resumenDe, uno, leer, versiones, ultimoDeAgente, restaurar, textura, borrar, crearEnlace, revocarEnlace, publicado, topeDe, pesoTotal };
+  return { modificar, crear, listar, texturasDe: (id: string) => texturasDe(bd.q, id), exigir, archivo, paraEditar, huellaDe, resumen: resumenDe, uno, leer, versiones, ultimoDeAgente, restaurar, textura, borrar, crearEnlace, revocarEnlace, publicado, topeDe, pesoTotal };
 }

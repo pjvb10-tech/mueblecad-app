@@ -41,9 +41,27 @@ export interface Limites {
   registrosPorHora: number;
   registrosPorDia: number;
   altasPorDia: number;
+  /** Edición en la página: guardados por minuto de una cuenta, y minutos en que los seguidos comparten una versión del historial. */
+  edicionesPorMinuto: number;
+  tandaMin: number;
   /** Personas invitadas desde el panel de administración. */
   invitados: number;
   invitacionesPorHora: number;
+  /** Solicitudes de acceso: pendientes a la vez, nuevas por dirección IP al día y cuánto se conservan sin decidir y rechazadas. */
+  solicitudes: number;
+  solicitudesPorDia: number;
+  diasSolicitud: number;
+  diasRechazo: number;
+  /** Comentarios: por proyecto, largo del texto y del nombre, y frecuencia por cuenta, por dirección IP sin cuenta y por enlace sin cuenta. */
+  comentarios: number;
+  textoComentario: number;
+  nombreComentario: number;
+  comentariosPorHora: number;
+  comentariosVisitaPorHora: number;
+  comentariosEnlacePorDia: number;
+  /** Avisos por correo: minutos que se agrupan y máximo al día. */
+  agruparAvisosMin: number;
+  avisosPorDia: number;
 }
 
 /** Pensados para lo gratuito de Neon: 1 GB, 5 GB de salida y 100 horas de cómputo al mes. */
@@ -76,6 +94,20 @@ export const LIMITES: Limites = {
   registrosPorHora: 30,
   registrosPorDia: 500,
   altasPorDia: 5,
+  edicionesPorMinuto: 60,
+  tandaMin: 10,
   invitados: 100,
   invitacionesPorHora: 60,
+  solicitudes: 50,
+  solicitudesPorDia: 10,
+  diasSolicitud: 30,
+  diasRechazo: 180,
+  comentarios: 300,
+  textoComentario: 1000,
+  nombreComentario: 40,
+  comentariosPorHora: 60,
+  comentariosVisitaPorHora: 20,
+  comentariosEnlacePorDia: 60,
+  agruparAvisosMin: 10,
+  avisosPorDia: 10,
 };

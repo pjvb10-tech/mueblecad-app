@@ -1,3 +1,4 @@
+import { baseHeight, clearanceOf, hingeLibrary, slideLibrary, validateCabinetExtras } from './fittings';
 import type { CabinetSpec, Part, Project, Vec3 } from './types';
 
 /** Radio máximo del canto redondeado: la mitad del espesor de la pieza (su dimensión más pequeña). */
@@ -28,11 +29,16 @@ export function validateCabinetOptions(project: Project, final: CabinetInput): s
     const id = final[k];
     if (id !== undefined && !matIds.includes(id)) return `Material desconocido en ${k}: "${id}". Materiales: ${matIds.join(', ') || '(ninguno)'}.`;
   }
+  const extra = validateCabinetExtras(final);
+  if (extra) return extra;
+  for (const k of ['material', 'legMaterial'] as const) if (final.base?.[k] !== undefined && !matIds.includes(final.base[k]!)) return `Material desconocido en base.${k}: "${final.base[k]}". Materiales: ${matIds.join(', ') || '(ninguno)'}.`;
+  for (const [k, lib] of [['slide', slideLibrary(project)], ['hinge', hingeLibrary(project)]] as const) if (final[k] && !lib.some((m) => m.id === final[k])) return `Modelo desconocido en ${k}: "${final[k]}". Hay: ${lib.map((m) => m.id).join(', ')}.`;
   const corner = final.kind === 'corner';
   const t = project.materials.find((m) => m.id === (final.material ?? project.materials[0]?.id))?.thickness ?? 18;
   if (corner && (final.rods?.length || final.shelfAt?.length || final.faceBack)) return 'rods, shelfAt y faceBack solo existen en muebles rectos (kind=box).';
   if (final.faceBack && final.rebateBack) return 'faceBack no se combina con rebateBack (el fondo embutido): usa uno solo.';
-  const h = height as number;
+  const h = (height as number) - baseHeight(final) - clearanceOf(final).top; // alto de la caja, sin la base ni la holgura al cielo
+  if (h <= 2 * t) return 'La base y la holgura al cielo no dejan alto para la caja.';
   for (const [k, list, lo, hi] of [
     ['shelfAt', final.shelfAt, 0, h - t],
     ['rods', final.rods, 0, h - 25],

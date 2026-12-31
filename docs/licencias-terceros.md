@@ -14,6 +14,9 @@ MuebleCAD se distribuye con licencia **GPL-3.0-or-later** ([LICENSE](../LICENSE)
 | `openskp` | 1.11.0 | MIT | Leer SketchUp | https://github.com/iamahsanmehmood/openskp |
 | `pdfjs-dist` | 6.5.438 | Apache-2.0 | Leer PDF | https://github.com/mozilla/pdf.js |
 | `three` (con chevrotain y fflate en sus lectores) | 0.170.0 | MIT (chevrotain: Apache-2.0) | Visor 3D; leer FBX, 3DS, PLY y VRML | https://github.com/mrdoob/three.js |
+| `three-gpu-pathtracer` | 0.0.23 | MIT | Calcular las imágenes realistas | https://github.com/gkjohnson/three-gpu-pathtracer |
+| `three-mesh-bvh` | 0.7.8 | MIT | Dependencia del anterior | https://github.com/gkjohnson/three-mesh-bvh |
+| `electron-updater` (con builder-util-runtime, semver, js-yaml, fs-extra y otras: [avisos](licencias/dependencias-electron-updater.txt)) | 6.8.11 | MIT (ISC en dependencias) | Descargar e instalar actualizaciones | https://github.com/electron-userland/electron-builder |
 | `fflate` | 0.8.4 | MIT | ZIP de 3MF, KMZ, AMF y FCStd; Excel y ODS de las listas de corte | https://github.com/101arrowz/fflate |
 | `earcut` | 3.3.0 | ISC | Dependencia de `openskp` | https://github.com/mapbox/earcut |
 | `flatbuffers` | 25.9.23 | Apache-2.0 | Dependencia de `openskp` | https://github.com/google/flatbuffers |

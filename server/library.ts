@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import txModule from './texturas.cjs';
+import candado from './candado.cjs';
 import { atomicWrite, type Store } from './store';
 import type { Project } from '../src/core/types';
 
@@ -127,7 +128,9 @@ export function createLibrary(store: Store) {
     return { removed: it, fileDeleted: true };
   }
 
-  return { dir, catalogFile, readCatalog, addImage, addFromFile, addFromBase64, addColor, update, remove, usage };
+  /** Leer el catálogo, cambiarlo y guardarlo es un solo paso: la app y la sincronización también lo escriben. */
+  const solo = <A extends unknown[], R>(fn: (...a: A) => R) => (...a: A): R => candado.conCandado(store.dataDir, () => fn(...a));
+  return { dir, catalogFile, readCatalog, addImage: solo(addImage), addFromFile: solo(addFromFile), addFromBase64: solo(addFromBase64), addColor: solo(addColor), update: solo(update), remove: solo(remove), usage };
 }
 
 export type Library = ReturnType<typeof createLibrary>;

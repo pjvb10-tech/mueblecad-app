@@ -18,7 +18,7 @@ export const abrirBase = async (): Promise<BD> => {
   await migrar(bd);
   return bd;
 };
-export const vaciar = async (bd: BD) => { for (const t of ['usuarios', 'intentos', 'oauth_clientes', 'google_flujos']) await bd.q(`delete from ${t}`, []); };
+export const vaciar = async (bd: BD) => { await bd.q('update avisos_correo set activo = true, ultimo = null, dia = null, enviados = 0, fallo = false', []); for (const t of ['usuarios', 'intentos', 'oauth_clientes', 'google_flujos', 'solicitudes']) await bd.q(`delete from ${t}`, []); };
 
 const escuchar = async (s: http.Server) => { await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok)); return `http://127.0.0.1:${(s.address() as { port: number }).port}`; };
 export interface Servidor { url: string; cambiar(op: Partial<Opciones>): void; cerrar(): Promise<void> }

@@ -30,7 +30,7 @@ test('correos: se normalizan al escribir y se comparan como los distingue Gmail'
 test('invitar deja entrar de inmediato; sin invitación no se crea nada; quitarla lo vuelve a impedir', async () => {
   let x = await probar(CARLA);
   assert.ok(!x.entro);
-  assert.match(x.n.aviso, /registro está cerrado/);
+  assert.match(x.n.aviso, /solicitud de acceso se envió/);
   const r = await invitar('  Carla@Example.com ', 'maestra');
   assert.deepEqual([r.estado, r.j], [201, { correo: 'carla@example.com', resultado: 'nueva' }]);
   let l = await lista();
@@ -94,7 +94,7 @@ test('nada revela quién está invitado: ni la entrada, ni los avisos, ni los re
   const registros: string[] = [];
   for (const k of ['log', 'error', 'warn'] as const) t.mock.method(console, k, (...a: unknown[]) => { registros.push(a.join(' ')); });
   await invitar('secreta@example.com');
-  assert.deepEqual(Object.keys((await nav().pedir('GET', '/api/entrada')).j).sort(), ['contacto', 'google']);
+  assert.deepEqual(Object.keys((await nav().pedir('GET', '/api/entrada')).j).sort(), ['contacto', 'google', 'solicitud']);
   const a = await probar({ sub: '11', email: 'uno@example.com' }), b = await probar({ sub: '12', email: 'dos@example.com' });
   assert.equal(a.n.aviso, b.n.aviso);
   assert.ok(!a.n.aviso.includes('@'));

@@ -6,6 +6,9 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const createApi = require('../server/api.cjs');
 const { CSP, enlaceAyuda, mismoOrigen, permisoAceptado } = require('./seguridad.cjs');
+const { alSalir, opcionesEnLinea } = require('./enLinea.cjs');
+const { conectarActualizaciones } = require('./actualizar.cjs');
+const { conectarFotos } = require('./fotos.cjs');
 
 const DIST = path.join(__dirname, '..', 'dist');
 // Carpeta visible para el usuario; el agente (MCP) puede apuntar aquí con MUEBLECAD_DATA.
@@ -41,16 +44,18 @@ function mcpHttpLaunch() {
 }
 
 let mcpHttp = null;
+let enLinea = null;
 
 function startServer() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
+  // los tokens no van en Documentos (que suele sincronizarse con la nube), salvo que se haya pedido otra carpeta de datos
+  const configDir = process.env.MUEBLECAD_DATA ? DATA_DIR : app.getPath('userData');
   const api = createApi(DATA_DIR, {
-    mcpLaunch, mcpHttpLaunch,
-    // el token no va en Documentos (que suele sincronizarse con la nube), salvo que se haya pedido otra carpeta de datos
-    configDir: process.env.MUEBLECAD_DATA ? DATA_DIR : app.getPath('userData'),
+    mcpLaunch, mcpHttpLaunch, configDir, enLinea: opcionesEnLinea(configDir),
     seedFile: path.join(__dirname, '..', 'docs', 'ejemplos', 'porton.json'),
   });
   mcpHttp = api.mcpHttp;
+  enLinea = api.enLinea;
   const server = http.createServer(async (req, res) => {
     if (await api(req, res)) return;
     const url = (req.url || '/').split('?')[0];
@@ -213,5 +218,9 @@ if (gotLock) app.whenReady().then(async () => {
   win.loadURL(`${appOrigin}/`);
 });
 
+const subirPendiente = alSalir(app, () => enLinea);
+const ventana = () => mainWin;
+conectarFotos({ app, handle, ventana, origen: () => appOrigin });
+if (gotLock) conectarActualizaciones({ app, handle, ventana, carpeta: app.getPath('userData'), antesDeInstalar: subirPendiente });
 app.on('will-quit', () => { if (mcpHttp) mcpHttp.dispose(); });
 app.on('window-all-closed', () => app.quit());

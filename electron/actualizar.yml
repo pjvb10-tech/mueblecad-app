@@ -1,0 +1,2 @@
+# Configuración de electron-updater: solo la carpeta de descargas. Qué versión hay y desde dónde se baja lo decide el manifiesto firmado (actualizador.cjs).
+updaterCacheDirName: mueblecad-updater

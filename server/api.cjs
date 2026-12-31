@@ -11,6 +11,9 @@ const createMcpHttpManager = require('./mcpHttpManager.cjs');
 const { CONFIG_NAME } = require('./mcpHttpConfig.cjs');
 const { sembrarEjemplo } = require('./semilla.cjs');
 const pc = require('./plantillasCorte.cjs');
+const { conCandado, escribirSeguro } = require('./candado.cjs');
+const crearCuenta = require('./cuentaEnLinea.cjs');
+const crearSincronizador = require('./sincronizar.cjs');
 
 function readBody(req) {
   return new Promise((resolve) => {
@@ -38,6 +41,7 @@ const safeName = (n) => (String(n || '').replace(/[\\/:*?"<>|]/g, '_').trim().sl
 /**
  * `opts.mcpLaunch()` devuelve { command, args, env } con que se lanza el MCP de esta instalación (para el diálogo «Conectar agente»).
  * `opts.mcpHttpLaunch()`, igual pero para el proceso del MCP por HTTP; `opts.configDir`: carpeta de su configuración (con el token; por omisión, dataDir).
+ * `opts.enLinea`: { sitio, archivo, cifrar, descifrar, abrir } para sincronizar con la página (server/cuentaEnLinea.cjs); sin él no se ofrece.
  * `opts.mcpHttpStart`: encenderlo al arrancar aunque no esté marcado «activar al abrir». El resultado lleva `mcpHttp` (el controlador) para cerrarlo al salir.
  */
 module.exports = function createApi(dataDir, opts = {}) {
@@ -85,7 +89,7 @@ module.exports = function createApi(dataDir, opts = {}) {
   /** Guarda una copia del proyecto activo en la biblioteca, con su nombre. */
   const mirror = () => {
     const cur = readCurrent();
-    if (cur) fs.writeFileSync(libFile(cur.name), JSON.stringify(cur, null, 2));
+    if (cur) escribirSeguro(libFile(cur.name), JSON.stringify(cur, null, 2));
   };
   // Primera ejecución (datos vacíos): proyecto de ejemplo `opts.seedFile` como activo y en la biblioteca.
   try { if (sembrarEjemplo(dataDir, opts.seedFile)) mirror(); } catch { /* el ejemplo es opcional */ }
@@ -126,6 +130,13 @@ module.exports = function createApi(dataDir, opts = {}) {
     onChange: () => { for (const c of clients) c.write('event: mcp-http\ndata: {}\n\n'); },
   }) : null;
   if (mcpHttp && (opts.mcpHttpStart || mcpHttp.status().autoStart)) void mcpHttp.start();
+
+  const enLinea = opts.enLinea ? crearSincronizador({
+    carpeta: dataDir, nombreSeguro: safeName, ...(opts.enLinea.ajustes ?? {}),
+    cuenta: crearCuenta({ ...opts.enLinea, onCambio: () => avisarEnLinea() }), avisar: () => avisarEnLinea(),
+  }) : null;
+  function avisarEnLinea() { for (const c of clients) c.write('event: en-linea\ndata: {}\n\n'); }
+  if (enLinea) void enLinea.arrancar();
 
   async function handle(req, res) {
     const [url, query] = (req.url || '/').split('?');
@@ -185,6 +196,25 @@ module.exports = function createApi(dataDir, opts = {}) {
       } catch (e) { return json({ error: String(e.message || e) }, 400); }
     }
 
+    // Copias en la página: estado y acciones. Como las del MCP por HTTP, exigen la cabecera propia de la app. Nunca se entrega un token.
+    if (url === '/api/en-linea') {
+      if (!enLinea) return json({ disponible: false });
+      if (req.method === 'GET') return json({ disponible: true, ...enLinea.estado() });
+      if (req.method !== 'POST') return json({ error: 'Ruta desconocida' }, 404);
+      if (req.headers['x-mueblecad'] !== '1') { req.resume(); return json({ error: 'Falta la cabecera de la app.' }, 403); }
+      try {
+        const o = JSON.parse((await readBuffer(req, 4096)).toString()), id = String(o.id ?? '');
+        const hacer = {
+          presente: () => enLinea.presente(o.visible === true), conectar: () => enLinea.conectar(), cancelar: () => enLinea.cancelar(), desconectar: () => enLinea.desconectar(), sincronizar: () => enLinea.sincronizar(),
+          poner: () => enLinea.poner(String(o.archivo ?? '')), traer: () => enLinea.traer(id), quitar: () => enLinea.quitar(id, { enlaces: Number(o.enlaces), comentarios: Number(o.comentarios) }), separar: () => enLinea.separar(id), reponer: () => enLinea.reponer(id),
+          resolver: () => enLinea.resolver(id, o.opcion, o.version),
+        };
+        if (!Object.hasOwn(hacer, o.accion)) return json({ error: 'Acción desconocida' }, 400);
+        const resultado = await hacer[o.accion]();
+        return json({ resultado: resultado ?? null, disponible: true, ...enLinea.estado() });
+      } catch (e) { return json({ error: String(e.message || e) }, 400); }
+    }
+
     if (url === '/api/project' && req.method === 'GET') return json({ rev: rev(), project: readCurrent() });
 
     if (url === '/api/project' && req.method === 'PUT') {
@@ -192,13 +222,19 @@ module.exports = function createApi(dataDir, opts = {}) {
       // Control de concurrencia: la app dice sobre qué versión (rev) editó. Si el agente (MCP) escribió después, no se pisa su cambio:
       // se responde 409 con la versión actual y la app la adopta y reaplica el cambio del usuario.
       const base = req.headers['x-rev'];
-      if (base !== undefined && fs.existsSync(PROJECT) && Number(base) !== rev()) return json({ conflict: true, rev: rev(), project: readCurrent() }, 409);
-      const prev = readCurrent();
-      fs.writeFileSync(PROJECT, JSON.stringify(next, null, 2));
-      // Si se renombró el proyecto, se retira la copia con el nombre viejo.
-      if (prev && safeName(prev.name) !== safeName(next.name) && fs.existsSync(libFile(prev.name))) fs.unlinkSync(libFile(prev.name));
-      mirror();
-      return json({ rev: rev() });
+      // comprobar la versión y guardar es un solo paso: el agente (otro proceso) y la sincronización escriben el mismo archivo
+      return conCandado(dataDir, () => {
+        if (base !== undefined && fs.existsSync(PROJECT) && Number(base) !== rev()) return json({ conflict: true, rev: rev(), project: readCurrent() }, 409);
+        const prev = readCurrent();
+        const renombrado = prev && safeName(prev.name) !== safeName(next.name);
+        if (renombrado && enLinea) next.name = enLinea.nombreSinPisar(next.name, prev.name);
+        escribirSeguro(PROJECT, JSON.stringify(next, null, 2));
+        // Si se renombró el proyecto, se retira la copia con el nombre viejo.
+        if (renombrado && fs.existsSync(libFile(prev.name))) fs.unlinkSync(libFile(prev.name));
+        mirror();
+        if (renombrado) enLinea?.renombrado(prev.name, next.name);
+        return json({ rev: rev() });
+      });
     }
 
     if (url === '/api/projects' && req.method === 'GET') {
@@ -213,18 +249,23 @@ module.exports = function createApi(dataDir, opts = {}) {
     if (url === '/api/projects/open' && req.method === 'POST') {
       const file = libFile(params.get('name'));
       if (!fs.existsSync(file)) return json({ error: 'No existe' }, 404);
-      mirror();
-      fs.copyFileSync(file, PROJECT);
-      return json({ rev: rev() });
+      return conCandado(dataDir, () => {
+        mirror();
+        escribirSeguro(PROJECT, fs.readFileSync(file));
+        return json({ rev: rev() });
+      });
     }
 
     // Proyecto nuevo (o copia): se guarda el actual en la biblioteca y el enviado pasa a ser el activo.
     if (url === '/api/projects/new' && req.method === 'POST') {
       const next = JSON.parse(await readBody(req));
-      mirror();
-      fs.writeFileSync(PROJECT, JSON.stringify(next, null, 2));
-      mirror();
-      return json({ rev: rev() });
+      if (enLinea) next.name = enLinea.nombreSinPisar(next.name);
+      return conCandado(dataDir, () => {
+        mirror();
+        escribirSeguro(PROJECT, JSON.stringify(next, null, 2));
+        mirror();
+        return json({ rev: rev() });
+      });
     }
 
     if (url === '/api/projects' && req.method === 'DELETE') {
@@ -412,5 +453,6 @@ module.exports = function createApi(dataDir, opts = {}) {
     return json({ error: 'Ruta desconocida' }, 404);
   }
   handle.mcpHttp = mcpHttp;
+  handle.enLinea = enLinea;
   return handle;
 };

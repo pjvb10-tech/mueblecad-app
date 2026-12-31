@@ -1,6 +1,7 @@
 import { z, type ZodRawShape } from 'zod';
 import { registerBudgetTools, registerFurnitureTools, registerProjectTools } from '../../server/mcpCore';
 import { registerCutToolsWith } from '../../server/mcpCutTools';
+import { registerDesignTools } from '../../server/mcpDesign';
 import { registerFinishTools } from '../../server/mcpFinish';
 import type { Kit } from '../../server/mcpKit';
 import { registerPartTools } from '../../server/mcpParts';
@@ -44,6 +45,9 @@ const REUTILIZADAS: Record<string, { titulo: string; destruye?: boolean; compart
   get_cut_report: { titulo: 'Pérdidas del corte' },
   get_cut_settings: { titulo: 'Ver ajustes de corte' },
   get_budget: { titulo: 'Presupuesto' },
+  check_design: { titulo: 'Revisar el diseño' },
+  get_hardware_models: { titulo: 'Ver correderas y bisagras' },
+  set_hardware_models: { titulo: 'Elegir correderas y bisagras' },
   add_part: { titulo: 'Agregar una pieza' },
   update_part: { titulo: 'Cambiar una pieza' },
   batch_parts: { titulo: 'Cambiar varias piezas', destruye: true },
@@ -96,6 +100,7 @@ function reutilizar(): Herramienta[] {
   registerPartTools(kit, almacen);
   registerFurnitureTools(kit, almacen);
   registerBudgetTools(kit, almacen);
+  registerDesignTools(kit, almacen);
   registerFinishTools(kit, almacen, { readCatalog: () => estado().catalogo } as never);
   registerRoomTools(kit, almacen);
   registerCutToolsWith(kit, almacen, { read: () => parseLibrary(null), edit: () => { throw new Error('No disponible en línea.'); } });

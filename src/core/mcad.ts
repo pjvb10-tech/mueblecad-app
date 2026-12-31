@@ -1,4 +1,5 @@
 import { validateProjectCut } from './cutSettings';
+import { validateProjectFittings } from './fittings';
 import type { Project } from './types';
 
 /**
@@ -62,10 +63,12 @@ export function parseMcad(text: string): Project {
   return checkCut(project);
 }
 
-/** Los ajustes de corte son opcionales y no cambian la versión del formato: un archivo sin `cut` se lee igual que siempre. Si vienen, deben ser válidos. */
+/** Los ajustes de corte y los herrajes son opcionales y no cambian la versión del formato: un archivo sin ellos se lee igual que siempre. Si vienen, deben ser válidos. */
 function checkCut(project: Project): Project {
   const err = validateProjectCut(project.cut);
   if (err) throw new McadError(`Ajustes de corte del archivo no válidos: ${err}`);
+  const bad = validateProjectFittings(project);
+  if (bad) throw new McadError(`Herrajes o medidas de muebles del archivo no válidos: ${bad}`);
   return project;
 }
 

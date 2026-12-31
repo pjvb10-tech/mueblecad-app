@@ -2,8 +2,9 @@ import { z } from 'zod';
 import type { Kit } from './mcpKit';
 import type { Store } from './store';
 import { applyAutoHardware, budget } from '../src/core/budget';
+import { baseHeight } from '../src/core/fittings';
 import { applyAutoEdges, edgeMeters } from '../src/core/edges';
-import { addCabinet, groupOf, rebuildCabinet } from '../src/core/furniture';
+import { addCabinet, groupOf, rebuildCabinet, type CabinetOptions } from '../src/core/furniture';
 import { fitToRoom } from '../src/core/layout';
 import { meshSlim } from '../src/core/mesh';
 import { cutList, nest } from '../src/core/nesting';
@@ -11,6 +12,7 @@ import { planSummary } from '../src/core/rooms';
 import { boundsOf } from '../src/core/solids';
 import { cleanMm } from '../src/core/units';
 import { validateCabinetOptions, validateEdgeRound } from '../src/core/validate';
+import { hingeValues, slideValues } from './mcpDesign';
 import { defaultHardware, type CabinetSpec, type Project } from '../src/core/types';
 
 /** Herramientas que solo trabajan sobre el proyecto en memoria (sin disco ni ventana): las comparten el MCP de escritorio (mcp.ts) y el de la versión en línea (online/servidor/herramientas.ts). */
@@ -120,11 +122,21 @@ export function registerFurnitureTools(kit: Kit, store: ProjectStore): void {
     doors: z.number().int().min(0).optional().describe('Número de puertas; 0 u omitido = automático (una cada ~500 mm)'),
     rebateBack: z.boolean().optional().describe('Fondo embutido en un rebaje de 8 mm en laterales, base y tapa'),
     edging: z.boolean().optional().describe('Tapacanto automático (true por omisión)'),
+    base: z.object({
+      kind: z.enum(['zocalo', 'patas']), height: z.number().min(20).max(1000).describe('Alto de la base (mm)'), setback: z.number().min(0).max(500).optional().describe('Retranqueo del frente (50)'), material: z.string().optional().describe('Material del zócalo'),
+      front: z.boolean().optional().describe('Tablero frontal (sí con zócalo, no con patas)'), returns: z.enum(['ambos', 'izq', 'der', 'ninguno']).optional().describe('Laterales del zócalo'), back: z.boolean().optional().describe('Tablero trasero del zócalo'),
+      legSize: z.number().min(10).max(200).optional().describe('Diámetro de las patas'), legMaterial: z.string().optional(),
+    }).nullable().optional().describe('Zócalo o patas. Con base, height es el alto TOTAL (caja + base). Al agregarla con resize_furniture sin dar height, la caja conserva su medida. null la quita'),
+    clearance: z.object({ left: z.number().min(0).max(500).optional(), right: z.number().min(0).max(500).optional(), top: z.number().min(0).max(1000).optional(), back: z.number().min(0).max(500).optional() }).nullable().optional().describe('Holguras (mm) a los muros y al cielo: width, height y depth pasan a ser las medidas del hueco. null las quita'),
+    slide: z.string().nullable().optional().describe("Corredera de este mueble (get_hardware_models); '' = medidas de siempre; null = la del proyecto"), slideOptions: z.object(slideValues).nullable().optional().describe('Valores propios de corredera para este mueble'),
+    hinge: z.string().nullable().optional().describe('Bisagra de este mueble, igual que slide'), hingeOptions: z.object(hingeValues).nullable().optional().describe('Valores propios de bisagra para este mueble'),
   };
   const clean = <T extends object>(o: T): Partial<T> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
+  /** null = quitar esa opción. */
+  const toSpec = <T extends object>(o: T) => Object.fromEntries(Object.entries(clean(o)).map(([k, v]) => [k, v === null ? undefined : v])) as Partial<CabinetSpec>;
 
   kit.write('add_cabinet',
-    'Genera un mueble (laterales, base, tapa, entrepaños) con fondo, puertas o cajones opcionales y tapacanto automático; o un esquinero en L con kind=corner. Opciones: shelfAt (entrepaños a altura fija), rods (barras de colgar para closets), faceBack (frente espejado hacia -Z), rebateBack. Usa x/y/z para ubicarlo (mm); por ejemplo y=100 para dejar zócalo. El nombre debe ser nuevo. Después se puede cambiar con resize_furniture. EN: generate a cabinet (rods = hanging rails, shelfAt = fixed-height shelves, faceBack = mirrored front).',
+    'Genera un mueble (laterales, base, tapa, entrepaños) con fondo, puertas o cajones opcionales y tapacanto automático; o un esquinero en L con kind=corner. Opciones: shelfAt (entrepaños a altura fija), rods (barras de colgar para closets), faceBack (frente espejado hacia -Z), rebateBack. Usa x/y/z para ubicarlo (mm); base agrega el zócalo o las patas, slide y hinge aplican las holguras del herraje elegido. El nombre debe ser nuevo. Después se puede cambiar con resize_furniture. EN: generate a cabinet (rods = hanging rails, shelfAt = fixed-height shelves, faceBack = mirrored front).',
     {
       name: z.string().min(1).optional(),
       width: z.number().positive(), height: z.number().positive(), depth: z.number().positive(),
@@ -134,9 +146,10 @@ export function registerFurnitureTools(kit: Kit, store: ProjectStore): void {
     (o) => edit((project) => {
       const name = o.name ?? 'Gabinete';
       if (project.parts.some((p) => groupOf(p) === name)) throw new Error(`Ya existe un mueble llamado "${name}". Elige otro nombre, o usa resize_furniture / remove_furniture.`);
-      const err = validateCabinetOptions(project, o);
+      const opts = { ...o, ...toSpec(o) } as CabinetOptions;
+      const err = validateCabinetOptions(project, opts);
       if (err) throw new Error(err);
-      const parts = addCabinet(project, { ...o, name });
+      const parts = addCabinet(project, { ...opts, name });
       return `Se agregaron ${parts.length} piezas al mueble "${name}": ${parts.map((p) => `${p.id}=${p.name}`).join(', ')}`;
     }));
 
@@ -146,10 +159,11 @@ export function registerFurnitureTools(kit: Kit, store: ProjectStore): void {
     ({ group, ...patch }) => edit((project) => {
       const spec = project.cabinets?.[group];
       if (!spec) throw new Error(`"${group}" no es un mueble generado con add_cabinet.`);
-      const merged: CabinetSpec = { ...spec, ...clean(patch) };
+      const change = toSpec(patch), merged: CabinetSpec = { ...spec, ...change };
+      if (change.height === undefined) merged.height += baseHeight(merged) - baseHeight(spec); // igual que rebuildCabinet
       const err = validateCabinetOptions(project, merged);
       if (err) throw new Error(err);
-      const parts = rebuildCabinet(project, group, clean(patch));
+      const parts = rebuildCabinet(project, group, change);
       if (!parts) throw new Error(`"${group}" no es un mueble generado con add_cabinet (no se encontraron sus piezas).`);
       return `"${group}" regenerado: ${parts.length} piezas.`;
     }));

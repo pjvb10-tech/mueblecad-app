@@ -20,12 +20,12 @@ export function crearCompartidos(bd: BD, proyectos: Proyectos) {
   /** Enlace vigente a partir de su secreto, o null. */
   async function porToken(token: string | null): Promise<Fila | null> {
     if (!token || !FORMA_SECRETO.test(token)) return null;
-    return (await bd.q(`select e.id, e.proyecto_id, e.copia, p.usuario_id as dueno, p.nombre from ${TABLAS} where e.token_hash = $1 and ${VIGENTE}`, [resumen(token)]))[0] ?? null;
+    return (await bd.q(`select e.id, e.proyecto_id, e.copia, e.comentarios, p.usuario_id as dueno, p.nombre from ${TABLAS} where e.token_hash = $1 and ${VIGENTE}`, [resumen(token)]))[0] ?? null;
   }
   /** Proyecto compartido con un usuario, si el enlace con que lo recibió sigue vigente. */
   async function recibido(usuario: string, id: string): Promise<Fila | null> {
     if (!UUID.test(id)) return null;
-    return (await bd.q(`select e.id, e.proyecto_id, e.copia from compartidos c join ${TABLAS.replace('enlaces e', 'enlaces e on e.id = c.enlace_id')} where c.usuario_id = $1 and c.enlace_id = $2 and ${VIGENTE}`, [usuario, id]))[0] ?? null;
+    return (await bd.q(`select e.id, e.proyecto_id, e.copia, e.comentarios from compartidos c join ${TABLAS.replace('enlaces e', 'enlaces e on e.id = c.enlace_id')} where c.usuario_id = $1 and c.enlace_id = $2 and ${VIGENTE}`, [usuario, id]))[0] ?? null;
   }
   async function exigir(usuario: string, id: string): Promise<Fila> {
     const r = await recibido(usuario, id);
@@ -50,9 +50,9 @@ export function crearCompartidos(bd: BD, proyectos: Proyectos) {
 
   /** Lo compartido y vigente; si llegó por varios enlaces, una sola vez y con el que más permite. */
   const listar = async (usuario: string) => (await bd.q(
-    `select * from (select distinct on (p.id) e.id, p.nombre, p.actualizado, e.copia, e.caduca from compartidos c join ${TABLAS.replace('enlaces e', 'enlaces e on e.id = c.enlace_id')}
-       where c.usuario_id = $1 and ${VIGENTE} order by p.id, e.copia desc, c.creado) x order by actualizado desc`, [usuario]))
-    .map((x) => ({ id: x.id as string, nombre: x.nombre as string, actualizado: x.actualizado, copia: x.copia as boolean, caduca: x.caduca }));
+    `select * from (select distinct on (p.id) e.id, p.nombre, p.actualizado, e.copia, e.comentarios <> 'no' as comentarios, e.caduca from compartidos c join ${TABLAS.replace('enlaces e', 'enlaces e on e.id = c.enlace_id')}
+       where c.usuario_id = $1 and ${VIGENTE} order by p.id, e.copia desc, e.comentarios <> 'no' desc, c.creado) x order by actualizado desc`, [usuario]))
+    .map((x) => ({ id: x.id as string, nombre: x.nombre as string, actualizado: x.actualizado, copia: x.copia as boolean, comentarios: x.comentarios as boolean, caduca: x.caduca }));
 
   async function publico(proyecto: string): Promise<Publico> {
     const p = await proyectos.publicado(proyecto, null);
@@ -80,5 +80,5 @@ export function crearCompartidos(bd: BD, proyectos: Proyectos) {
     return proyectos.crear(usuario, e, filas.map((f) => ({ archivo: `${(f.hash as string).slice(0, 20)}.${ext(f.hash)}`, hash: f.hash, tipo: f.tipo, datos: f.datos })));
   }
 
-  return { porToken, recibido, exigir, agregar, quitar, listar, leer, copiar };
+  return { porToken, recibido, exigir, agregar, quitar, listar, leer, copiar, publico };
 }

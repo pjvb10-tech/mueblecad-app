@@ -1,9 +1,12 @@
 import { gunzipSync } from 'node:zlib';
+import { checkDesign } from '../../src/core/designCheck';
 import { parseCatalog } from '../../src/core/finish';
 import { isTextureName } from '../../src/core/floor';
 import { mcadFileName } from '../../src/core/mcad';
 import { leerNotas, murosPorHabitacion, texturasUsadas } from '../publico';
+import { crearAvisos } from './avisos';
 import type { BD } from './bd';
+import { crearComentarios, leerPermiso, type Acceso as AccesoComentarios } from './comentarios';
 import { claveIp, contar, direccion, Fallo, json, leerCuerpo, leerJson, limpiar, mismoSitio } from './comun';
 import { crearCompartidos } from './compartidos';
 import { crearCuentas, datosCuenta } from './cuentas';
@@ -12,18 +15,12 @@ import { crearGoogle, ErrorGoogle, paginaDePaso, volverSeguro } from './google';
 import type { Limites } from './limites';
 import { CORS, crearOAuth, ESCRIBIR, LEER, preflight } from './oauth';
 import { opciones, type Opciones } from './opciones';
+import { crearEdicion } from './edicion';
 import { abrirMcad, crearProyectos, UUID } from './proyectos';
+import { crearSincronizar, tipoImagen } from './sincronizar';
 import { fichaCsrf, FORMA_SECRETO, iguales, resumen } from './seguridad';
 
 const COOKIE = '__Host-mcad'; // el prefijo obliga al navegador a exigir Secure, Path=/ y este mismo sitio
-
-/** Tipo de una imagen por sus primeros bytes (no se confía en el nombre). */
-function tipoImagen(b: Buffer): string | null {
-  if (b.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return 'image/png';
-  if (b.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))) return 'image/jpeg';
-  if (b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
-  return null;
-}
 
 export type App = (req: Request, ip: string) => Promise<Response>;
 interface Sesion { usuario: string; sesion: string }
@@ -31,10 +28,11 @@ interface Sesion { usuario: string; sesion: string }
 /** Toda la API. No depende de Vercel ni del tipo de base: recibe una petición estándar y devuelve una respuesta estándar. */
 export function crearApp(bd: BD, parcial: Partial<Opciones> & { limites?: Limites } = {}): App {
   const op = opciones(parcial), lim = op.limites;
-  const proyectos = crearProyectos(bd, lim), compartidos = crearCompartidos(bd, proyectos), cuentas = crearCuentas(bd, op, proyectos), google = crearGoogle(bd, op), oauth = crearOAuth(bd, op);
+  const proyectos = crearProyectos(bd, lim), edicion = crearEdicion(bd, lim, proyectos), compartidos = crearCompartidos(bd, proyectos), cuentas = crearCuentas(bd, op, proyectos), google = crearGoogle(bd, op), oauth = crearOAuth(bd, op), sincronizar = crearSincronizar(bd, lim, proyectos, oauth);
+  const comentarios = crearComentarios(bd, lim, proyectos, compartidos), avisos = crearAvisos(bd, op);
   // el servidor MCP solo se carga cuando llega un agente: el visor y el panel arrancan más rápido
   let mcp: Promise<ReturnType<typeof import('./mcp').crearMcp>> | undefined;
-  const cargarMcp = () => (mcp ??= import('./mcp').then((m) => m.crearMcp(bd, lim, proyectos, compartidos)));
+  const cargarMcp = () => (mcp ??= import('./mcp').then((m) => m.crearMcp(bd, lim, proyectos, compartidos, comentarios)));
 
   // --- sesión ---------------------------------------------------------------------------------------
 
@@ -96,7 +94,7 @@ export function crearApp(bd: BD, parcial: Partial<Opciones> & { limites?: Limite
         await cuentas.vincular(flujo.usuario!, identidad);
         return paginaDePaso(volver, [aviso('Tu cuenta de Google quedó vinculada.')]);
       }
-      const { usuario, sesion } = await cuentas.entrarConGoogle(identidad, ip), galletas = [galleta(sesion, lim.sesionDias * 86400)];
+      const { usuario, sesion } = await cuentas.entrarConGoogle(identidad, ip, !!flujo.enlace), galletas = [galleta(sesion, lim.sesionDias * 86400)];
       await limpiar(bd.q);
       if (flujo.enlace) {
         volver = '/';
@@ -105,6 +103,7 @@ export function crearApp(bd: BD, parcial: Partial<Opciones> & { limites?: Limite
       return paginaDePaso(volver, galletas);
     } catch (e) {
       if (!(e instanceof Fallo)) throw e;
+      if (e.estado === 403) await avisos.avisar(); // pudo quedar una solicitud nueva
       return paginaDePaso(e instanceof ErrorGoogle ? e.volver : volver, [aviso(e.message)]);
     }
   }
@@ -136,7 +135,27 @@ export function crearApp(bd: BD, parcial: Partial<Opciones> & { limites?: Limite
   }
   async function ver(req: Request, hash?: string): Promise<Response> {
     const e = await compartidos.porToken(req.headers.get('x-enlace'));
-    return e ? entregar(req, e.proyecto_id, hash, e.copia ? { 'x-copia': '1' } : {}) : noDisponible();
+    return e ? entregar(req, e.proyecto_id, hash, { ...(e.copia ? { 'x-copia': '1' } : {}), ...(e.comentarios === 'leer' || e.comentarios === 'escribir' ? { 'x-comentarios': '1' } : {}) }) : noDisponible();
+  }
+
+  // --- comentarios ----------------------------------------------------------------------------------
+
+  /** Las mismas rutas para el dueño, para quien lo recibió en su cuenta y para quien abre un enlace: solo cambia el acceso. `partes`: vacío, o el id de un comentario. */
+  async function comentar(req: Request, a: AccesoComentarios, partes: string[]): Promise<Response> {
+    const [id] = partes, m = req.method;
+    if (!partes.length && m === 'GET') {
+      const datos = await comentarios.ver(a), etag = `"${resumen(JSON.stringify(datos)).slice(0, 32)}"`, cab = { etag, 'cache-control': 'no-store' };
+      return req.headers.get('if-none-match')?.replace(/^W\//, '') === etag ? new Response(null, { status: 304, headers: cab }) : json(datos, 200, cab);
+    }
+    if (!partes.length && m === 'POST') {
+      const nuevo = await comentarios.escribir(a, await leerJson(req, 16 * 1024));
+      if (a.papel !== 'dueno') await avisos.avisar();
+      return json({ ...(await comentarios.ver(a)), nuevo }, 201);
+    }
+    if (partes.length !== 1 || !UUID.test(id) || (m !== 'PUT' && m !== 'DELETE')) throw new Fallo(404, 'No existe.');
+    if (m === 'PUT') await comentarios.resolver(a, id, (await leerJson(req, 1024)).resuelto === true);
+    else await comentarios.borrar(a, id);
+    return json(await comentarios.ver(a));
   }
 
   // --- agentes --------------------------------------------------------------------------------------
@@ -177,14 +196,20 @@ export function crearApp(bd: BD, parcial: Partial<Opciones> & { limites?: Limite
 
     if (seccion === 'ver') {
       if (es('GET', 1)) return ver(req);
+      if (id === 'comentarios') {
+        if (m !== 'GET' && !mismoSitio(req)) throw rechazo();
+        return comentar(req, await comentarios.comoVisita(req.headers.get('x-enlace'), ip), partes.slice(2));
+      }
       if (es('GET', 3) && id === 'texturas' && /^[0-9a-f]{64}$/.test(sub)) return ver(req, sub);
       return noDisponible();
     }
-    if (seccion === 'entrada' && es('GET', 1)) return json({ google: !!op.google, contacto: op.contacto ?? null });
+    if (seccion === 'entrada' && es('GET', 1)) return json({ google: !!op.google, contacto: op.contacto ?? null, solicitud: op.registro !== 'abierto' });
     if (seccion === 'entrar' && es('POST', 1)) return entrar(req, ip);
     if (seccion === 'google' && id === 'iniciar' && es('POST', 2)) return empezarGoogle(req, ip, base);
     if (seccion === 'google' && id === 'callback' && es('GET', 2)) return terminarGoogle(req, ip, base);
     if (seccion === 'autorizar' && (es('GET', 1) || es('POST', 1))) return autorizacion(req, ip, base);
+
+    if (seccion === 'sincronizar') return sincronizar(req, base, partes.slice(1)); // el programa de escritorio, con su propio token
 
     const { usuario, sesion } = await sesionDe(req);
     const huella = (h: string | undefined) => (h && /^[0-9a-f]{64}$/.test(h) ? h : undefined);
@@ -204,9 +229,15 @@ export function crearApp(bd: BD, parcial: Partial<Opciones> & { limites?: Limite
       return json({ ok: true }, 200, { 'set-cookie': galleta('', 0) });
     }
     if (seccion === 'admin') {
-      if (es('GET', 1)) return json(await cuentas.estadisticas(usuario));
+      if (es('GET', 1)) return json({ ...(await cuentas.estadisticas(usuario)), avisos: await avisos.estado() });
+      if (es('PUT', 2) && id === 'avisos') { await cuentas.administrar(usuario); await avisos.activar((await leerJson(req, 1024)).activo === true); return json({ avisos: await avisos.estado() }); }
       if (es('POST', 2) && id === 'invitados') return json(await cuentas.invitar(usuario, await leerJson(req, 4096)), 201);
       if (es('DELETE', 3) && id === 'invitados' && UUID.test(sub)) { await cuentas.quitarInvitado(usuario, sub); return json({ ok: true }); }
+      if (id === 'solicitudes' && UUID.test(sub)) {
+        if (es('POST', 4) && extra === 'aprobar') return json(await cuentas.aprobar(usuario, sub));
+        if (es('POST', 4) && extra === 'rechazar') { await cuentas.rechazar(usuario, sub); return json({ ok: true }); }
+        if (es('DELETE', 3)) { await cuentas.eliminarSolicitud(usuario, sub); return json({ ok: true }); }
+      }
       if (es('PUT', 2) && UUID.test(id)) { await cuentas.suspender(usuario, id, (await leerJson(req, 1024)).suspender === true); return json(await cuentas.estadisticas(usuario)); }
     }
     if (seccion === 'agentes') {
@@ -221,18 +252,23 @@ export function crearApp(bd: BD, parcial: Partial<Opciones> & { limites?: Limite
       }
       if (id && UUID.test(id)) {
         if (es('DELETE', 2)) { await compartidos.quitar(usuario, id); return json({ ok: true }); }
+        if (sub === 'comentarios') return comentar(req, await comentarios.comoCuenta(usuario, id), partes.slice(3));
         if (sub === 'copia' && es('POST', 3)) return json({ proyecto: await proyectos.uno(usuario, await compartidos.copiar(usuario, id)) }, 201);
-        if (sub === 'ver' && (es('GET', 3) || (es('GET', 4) && huella(extra)))) return entregar(req, (await compartidos.exigir(usuario, id)).proyecto_id, huella(extra));
+        if (sub === 'ver' && (es('GET', 3) || (es('GET', 4) && huella(extra)))) {
+          const e = await compartidos.exigir(usuario, id);
+          return entregar(req, e.proyecto_id, huella(extra), e.comentarios === 'no' ? {} : { 'x-comentarios': '1' });
+        }
       }
     }
     if (seccion === 'proyectos') {
       const uno = async (pid: string, estado = 200, mas = {}) => json({ ...mas, proyecto: await proyectos.uno(usuario, pid) }, estado);
       if (es('GET', 1)) {
         // el panel abierto repite esta consulta con la huella de lo que ya tiene: sin cambios, la respuesta va vacía
-        const datos = { proyectos: await proyectos.listar(usuario) }, etag = `"${resumen(JSON.stringify(datos)).slice(0, 32)}"`;
+        const datos = { proyectos: await proyectos.listar(usuario), solicitudes: await cuentas.solicitudesPendientes(usuario) }, etag = `"${resumen(JSON.stringify(datos)).slice(0, 32)}"`;
         return req.headers.get('if-none-match')?.replace(/^W\//, '') === etag ? new Response(null, { status: 304, headers: { etag, 'cache-control': 'no-store' } }) : json(datos, 200, { etag });
       }
       if (es('POST', 1)) return uno(await proyectos.crear(usuario, { project: abrirMcad(await leerCuerpo(req, lim.cuerpo), lim), catalogo: [], notas: [] }), 201);
+      if (es('POST', 2) && id === 'nuevo') return uno(await edicion.nuevo(usuario, (await leerJson(req, 4096)).nombre), 201);
       if (id && UUID.test(id)) {
         // el panel manda la revisión que está mostrando; sin ella se acepta, como en la primera versión
         const vista = Number(req.headers.get('x-revision')), revision = Number.isInteger(vista) && vista > 0 ? vista : undefined;
@@ -244,11 +280,15 @@ export function crearApp(bd: BD, parcial: Partial<Opciones> & { limites?: Limite
         if (es('DELETE', 2)) { await proyectos.borrar(usuario, id); return json({ ok: true }); }
         if (sub === 'ver' && (es('GET', 3) || (es('GET', 4) && huella(extra)))) {
           await proyectos.exigir(usuario, id);
-          const r = await entregar(req, id, huella(extra));
+          const r = await entregar(req, id, huella(extra), { 'x-comentarios': '1' });
           // solo a quien es dueño: quien mira por un enlace no sabe si hay agentes de por medio
           if (r.status === 200 && !extra && await proyectos.ultimoDeAgente(id)) r.headers.set('x-cambio', 'agente');
           return r;
         }
+        if (sub === 'edicion' && es('GET', 3)) return edicion.abrir(req, usuario, id);
+        if (sub === 'edicion' && es('POST', 3)) return json(await edicion.guardar(usuario, id, await leerJson(req, lim.cuerpo)));
+        if (sub === 'revision' && es('GET', 3)) return json(checkDesign((await proyectos.leer(usuario, id)).project));
+        if (sub === 'comentarios') return comentar(req, await comentarios.comoDueno(usuario, id), partes.slice(3));
         if (sub === 'muros' && es('GET', 3)) return json({ habitaciones: murosPorHabitacion((await proyectos.leer(usuario, id)).project.plan) });
         if (sub === 'notas' && es('PUT', 3)) {
           const notas = leerNotas((await leerJson(req)).notas, lim);
@@ -278,9 +318,9 @@ export function crearApp(bd: BD, parcial: Partial<Opciones> & { limites?: Limite
         if (sub === 'versiones' && es('GET', 3)) return json({ versiones: await proyectos.versiones(usuario, id) });
         if (sub === 'versiones' && es('POST', 3)) { await proyectos.restaurar(usuario, id, Number((await leerJson(req)).version), { revision }); return uno(id); }
         if (sub === 'enlaces' && es('POST', 3)) {
-          const { etiqueta, dias, copia } = await leerJson(req);
+          const { etiqueta, dias, copia, comentarios: permiso } = await leerJson(req);
           if (!(dias === null || (Number.isInteger(dias) && dias >= 1 && dias <= 3650))) throw new Fallo(400, 'La caducidad debe ser un número de días entre 1 y 3650, o ninguna.');
-          return uno(id, 201, { token: await proyectos.crearEnlace(usuario, id, { etiqueta: typeof etiqueta === 'string' ? etiqueta.trim().slice(0, 60) : '', dias, copia: copia === true }) });
+          return uno(id, 201, { token: await proyectos.crearEnlace(usuario, id, { etiqueta: typeof etiqueta === 'string' ? etiqueta.trim().slice(0, 60) : '', dias, copia: copia === true, comentarios: leerPermiso(permiso) }) });
         }
       }
     }
@@ -289,7 +329,7 @@ export function crearApp(bd: BD, parcial: Partial<Opciones> & { limites?: Limite
   }
 
   return async (req, ip) => {
-    try { return await atender(req, ip); } catch (e) {
+    try { const r = await atender(req, ip); await avisos.revisar(); return r; } catch (e) {
       if (e instanceof Fallo) return json({ error: e.message }, e.estado);
       // sin datos de la petición: los errores pueden acabar en un registro
       console.error('Error interno:', (e as Error).name, (e as { code?: string }).code ?? '', (e as Error).message);

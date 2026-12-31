@@ -15,21 +15,29 @@
   <main id="espera"><div class="logo">Mueble<span>CAD</span></div><p id="esperaTexto" role="status">Cargando el proyecto…</p><button id="reintentar" hidden>Reintentar</button></main>
   <div id="app" hidden>
     <header>
-      <div class="titulo"><div><h1 id="nombre"></h1><div class="estado"><button id="vivo" type="button" hidden disabled></button><small id="fecha" class="tenue"></small></div></div><button id="miAgente"></button></div>
+      <div class="titulo"><div><h1 id="nombre"></h1><div class="estado"><button id="vivo" type="button" hidden disabled></button><button id="guardado" type="button" hidden disabled></button><small id="fecha" class="tenue"></small></div></div><button id="miAgente"></button></div>
       <nav aria-label="Secciones">
         <button data-tab="d3" aria-current="page">Vista 3D</button><button data-tab="planos">Planos</button><button data-tab="muebles">Muebles</button>
       </nav>
     </header>
     <div class="barra">
       <label id="salaCaja"><span class="oculto">Habitación</span><select id="sala"></select></label>
+      <button id="editarBtn" aria-expanded="false" aria-controls="editar" hidden>Editar</button>
+      <button id="mirarBtn" aria-expanded="false" aria-controls="mirar">Abrir y desarmar</button>
+      <button id="comentariosBtn" aria-expanded="false" aria-controls="comentarios" hidden>Comentarios</button>
       <button id="capasBtn" aria-expanded="false" aria-controls="capas">Mostrar</button>
       <div id="capas" hidden></div>
     </div>
     <div class="novedades"><p id="novedad" role="status" hidden></p></div>
     <section id="d3" aria-label="Vista 3D">
-      <canvas id="lienzo3d"></canvas>
-      <div class="flotante"><button id="encuadrar">Encuadrar</button><button id="arriba">Desde arriba</button></div>
-      <p id="ayuda3d" class="ayuda">Un dedo gira, dos dedos acercan y desplazan. Toca un mueble para ver sus medidas.</p>
+      <div class="vista">
+        <canvas id="lienzo3d"></canvas>
+        <div class="flotante"><button id="encuadrar">Encuadrar</button><button id="arriba">Desde arriba</button></div>
+        <p id="ayuda3d" class="ayuda">Un dedo gira, dos dedos acercan y desplazan. Toca un mueble para ver sus medidas.</p>
+      </div>
+      <div id="mirar" class="mirar" hidden></div>
+      <div id="editar" role="region" aria-label="Editar" hidden></div>
+      <div id="comentarios" role="region" aria-label="Comentarios" hidden></div>
     </section>
     <section id="planos" aria-label="Planos" hidden>
       <div id="hojas" class="hojas" role="group" aria-label="Hojas"></div>

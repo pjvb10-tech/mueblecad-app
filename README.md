@@ -5,6 +5,7 @@ Diseño 3D de muebles en madera con lista de cortes, optimización de planchas, 
 ## Uso
 
 - **App de escritorio:** `npm.cmd run dist` genera en `release/` el instalador `MuebleCAD-Setup.exe`. Guarda los datos en `Documentos\MuebleCAD\` y trae el servidor MCP incluido (no hace falta Node ni el código). En la primera ejecución (carpeta de datos sin proyectos) trae el portón de ejemplo (`docs/ejemplos/porton.json`) ya abierto y en la biblioteca; si ya tienes proyectos, no toca nada.
+- **Actualizaciones:** la app instalada puede avisar de versiones nuevas e instalarlas cuando lo aceptas, con firma propia. Ver [docs/actualizaciones.md](docs/actualizaciones.md).
 - **Modo desarrollo:** `iniciar.bat` o `npm.cmd run dev` y abrir http://localhost:5173 (datos en `data/`; también siembra el portón de ejemplo si `data/` está vacía).
 - `npm.cmd test` corre las pruebas del núcleo.
 - `npm run typecheck` revisa los tipos (`tsc --noEmit`).
@@ -77,7 +78,10 @@ Para Mac con Intel, cambia `--arm64` por `--x64` en el comando de compilación.
 |---|---|
 | Edición | Arrastrar muebles en el 3D con imanes a otras piezas y a los muros (Shift = subir/bajar), deshacer/rehacer (Ctrl+Z / Ctrl+Y), duplicar (Ctrl+D), Supr para borrar |
 | Medidas | Cotas de ancho/alto/fondo sobre el mueble seleccionado, herramienta **Medir** entre dos puntos, **Planos** 2D acotados (frente, planta, lado) |
+| Vistas | **Abrir y desarmar**: abrir cajones y puertas, ver por dentro, despiece y un solo mueble, sin tocar el proyecto ([docs/vistas-mueble.md](docs/vistas-mueble.md)) |
 | Muebles | Plantillas (base, alto, cajonera, **esquinero en L**, closet, librero), cajones con correderas, **número de puertas a elegir**, fondo (entre laterales o **embutido en rebaje**), **plantillas propias**. Los muebles generados se pueden **regenerar con otras medidas** desde el panel |
+| Revisión | **Revisar diseño**: piezas que chocan o están sueltas, cajones y puertas que no abren, holguras y apoyos que faltan ([docs/fabricacion.md](docs/fabricacion.md)) |
+| Herrajes y base | Correderas y bisagras **personalizables** que definen las medidas de cajones y puertas; zócalo o patas, y holguras a muros y cielo |
 | Piezas | Tapacanto por canto, esquinas redondeadas, cortes en L (muesca), huecos, **rebajes** (ranuras de 3×8 mm para el fondo) |
 | Cortes | Distribución en planchas con **cortes de guillotina numerados**, kerf y veta; refilado, descuento de tapacanto, varias medidas de plancha, retazos y **perfiles por taller** ([docs/cortes.md](docs/cortes.md)); exporta **CSV**, **DXF** y **G-code para CNC** (fresa, avances y pasadas configurables); **etiquetas** por pieza; **PDF directo** desde la app |
 | Presupuesto | Planchas, tapacanto (m) y herrajes (bisagras, manijas, soportes, correderas calculados del diseño) con precios editables |
@@ -140,6 +144,8 @@ El botón **Exportar vista** (barra superior) guarda lo que estás viendo como i
 
 El agente (MCP) puede pedirlo con `save_view` y `request_view_export` (ver docs/mcp.md).
 
+**Imagen realista** (sobre el 3D) calcula en tu equipo una foto con luz y sombras reales de lo que se ve. Ver [docs/imagen-realista.md](docs/imagen-realista.md).
+
 ## Usar MuebleCAD desde un agente (MCP)
 
 MuebleCAD trae un servidor MCP para que un agente de IA (Claude Code u otro cliente MCP) cree muebles, saque cortes y presupuesto, pruebe acabados de piso y muros y estime cuántas losas comprar. Detalle completo, herramientas y ejemplos en **[docs/mcp.md](docs/mcp.md)**.
@@ -170,7 +176,7 @@ claude mcp add mueblecad -e MUEBLECAD_DATA=C:\Users\TU_USUARIO\Documents\MuebleC
 
 ## Versión en línea
 
-Para compartir un proyecto con un enlace de solo lectura que se abre en el celular, y para trabajar en él con un agente por MCP remoto: ver [docs/online.md](docs/online.md).
+Para compartir un proyecto con un enlace de solo lectura que se abre en el celular, y para trabajar en él con un agente por MCP remoto: ver [docs/online.md](docs/online.md). El programa de escritorio puede mantener copias en línea de los proyectos que elijas, hasta 10 a la vez; en el PC no hay límite: ver [docs/sincronizacion.md](docs/sincronizacion.md).
 
 ## Estructura
 

@@ -25,11 +25,15 @@ export function botonGoogle(texto: string, ir: () => Promise<{ url: string }>, a
   return b;
 }
 
+/** Qué pasa al continuar sin tener cuenta. Vacío si el registro está abierto. */
+export const avisoSolicitud = (solicitud?: boolean) => (solicitud ? [el('p', 'tenue', 'Si aún no tienes cuenta, al continuar se enviará una solicitud con tu correo de Google a quien administra el sitio. Podrás entrar cuando la apruebe.')] : []);
+
 /** Formulario de entrada dentro de `caja`. `volver` es a dónde regresar después de pasar por Google; con la clave se llama a `listo`. */
 export async function pintarEntrada(caja: HTMLElement, o: { volver: string; aviso?: string; listo: () => unknown }) {
   ponerCsrf('');
-  const { google } = await api('GET', 'entrada').catch(() => ({ google: false }));
-  const mal = el('p', 'error', o.aviso ?? ''); mal.setAttribute('role', 'alert');
+  const { google, solicitud } = await api('GET', 'entrada').catch(() => ({ google: false }));
+  const aviso = o.aviso ? [el('p', 'aviso', o.aviso)] : [], mal = el('p', 'error');
+  aviso[0]?.setAttribute('role', 'status'); mal.setAttribute('role', 'alert');
   const clave = el('input'); clave.type = 'password'; clave.autocomplete = 'current-password'; clave.required = true; clave.id = 'clave';
   const l = el('label', '', 'Clave de acceso'); l.htmlFor = 'clave';
   const f = el('form', '', l, clave, el('button', google ? '' : 'primario', 'Entrar con clave'));
@@ -40,9 +44,9 @@ export async function pintarEntrada(caja: HTMLElement, o: { volver: string; avis
   };
   const conClave = el('details', '', el('summary', '', 'Tengo una clave de acceso'), f);
   conClave.open = !google;
-  caja.replaceChildren(
+  caja.replaceChildren(...aviso,
     botonGoogle('Continuar con Google', () => api('POST', 'google/iniciar', JSON.stringify({ volver: o.volver })), (m) => { mal.textContent = m; }, google),
-    ...(google ? [] : [el('p', 'tenue centrado', 'Aún no configurado')]), mal, conClave);
+    ...(google ? [] : [el('p', 'tenue centrado', 'Aún no configurado')]), mal, ...(google ? avisoSolicitud(solicitud) : []), conClave);
   caja.hidden = false;
   if (!google) $('clave').focus();
 }

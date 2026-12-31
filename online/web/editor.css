@@ -1,0 +1,14 @@
+/* Panel de edición (editor.ts): al lado del 3D, y debajo en el teléfono, como «Abrir y desarmar». */
+#editar { flex: none; max-height: 52%; overflow: auto; background: #fff; border-top: 1px solid var(--line); padding: 8px 16px 16px; overscroll-behavior: contain; }
+#editar .cab { position: sticky; top: -8px; z-index: 1; display: flex; align-items: center; gap: 6px; margin: -8px -16px 8px; padding: 8px 8px 8px 16px; background: #fff; border-bottom: 1px solid var(--line); }
+#editar .cab h2 { flex: 1; font-size: 16px; } #editar .cab button { padding: 8px 10px; font-size: 14px; } #editar .cab button:last-child { border: 0; font-size: 22px; line-height: 1; }
+#editar .cuerpo, #editar form, #editar .grupo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; } #editar h3 { font-size: 15px; } #editar .tenue { font-size: 14px; }
+#editar .campo { display: grid; gap: 4px; align-content: end; min-width: 0; } #editar label { font-size: 14px; font-weight: 600; } #editar select { width: 100%; }
+#editar .trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } #editar .dos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#editar .fila { display: flex; flex-wrap: wrap; gap: 8px; } #editar .fila button { flex: 1 1 auto; } #editar .volver { justify-self: start; border: 0; padding: 8px 0; color: #1d4ed8; text-align: left; overflow-wrap: anywhere; }
+#editar .marcar { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 400; } #editar .marcar input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
+#editar details { border-top: 1px solid var(--line); } #editar summary { min-height: 44px; line-height: 44px; cursor: pointer; font-weight: 600; } #editar details > * + * { margin-top: 10px; }
+#editar ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; } #editar li + li { border-top: 1px solid var(--line); } #editar li button { width: 100%; border: 0; border-radius: 0; text-align: left; overflow-wrap: anywhere; }
+#editar .avisos:not(:empty) { margin-bottom: 12px; } #editar .aviso p { margin-bottom: 8px; } #editar .aviso button { color: var(--text); }
+#editar .pie { position: sticky; bottom: -16px; margin: 0 -16px; padding: 8px 16px 16px; background: #fff; border-top: 1px solid var(--line); }
+@media (min-width: 900px) { #editar { width: 360px; max-height: none; border-top: 0; border-left: 1px solid var(--line); } }

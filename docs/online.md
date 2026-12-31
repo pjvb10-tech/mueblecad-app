@@ -51,6 +51,8 @@ online/
     clientes.ts       qué programas pueden conectarse
     mcp.ts            servidor MCP; herramientas.ts, sus herramientas
     compartidos.ts    proyectos recibidos por enlace
+    comentarios.ts    comentarios sobre las piezas y quién puede leerlos o escribirlos
+    avisos.ts         avisos por correo a quien administra
     limites.ts        todos los topes
     migraciones/      SQL, en orden
   web/                entrada y panel, autorización, visor y páginas legales
@@ -76,8 +78,12 @@ Están en `online/servidor/limites.ts`; el máximo de proyectos es la constante 
 | Historial | las últimas 10 versiones y la primera de cada uno de los últimos 10 días |
 | Agentes conectados | 20 por cuenta |
 | Llamadas de agentes | 60 por minuto cada uno, 100 por minuto y 3.000 por día entre todos los de una cuenta |
+| Edición en la página | 60 guardados por minuto por cuenta; los seguidos comparten una versión del historial durante 10 minutos |
 | Altas | 5 cuentas al día por dirección |
 | Personas invitadas | 100, y 60 invitaciones por hora |
+| Solicitudes de acceso | 50 pendientes, y 10 nuevas al día por dirección |
+| Comentarios | 300 por proyecto, 1.000 caracteres cada uno; 60 por hora por cuenta; sin cuenta, 20 por hora por dirección y 60 al día por enlace |
+| Avisos por correo | se agrupan 10 minutos y son 10 al día |
 
 Se comprueban dentro de la transacción que guarda: primero se bloquea la fila del usuario y después un candado global, así que ni las subidas ni las altas simultáneas los sobrepasan. Al llegar a un tope se rechaza con un mensaje y nunca se borra nada solo. Con la plataforma llena no se crean cuentas ni se guarda más, pero lo que hay sigue abriéndose.
 
@@ -103,6 +109,17 @@ Con `REGISTRO=lista`, quien administra decide desde el panel (Administración �
 - El sitio no envía correos: tras invitar ofrece copiar la dirección. Solo quien administra ve la lista, y los correos no van en direcciones ni en registros.
 - Las invitaciones no reservan lugar: si se llegó a `MAX_USUARIOS`, quien falta por entrar tendrá que esperar.
 
+### Solicitudes de acceso
+
+Con `REGISTRO=lista`, basta compartir la dirección del sitio. Quien entra con Google sin tener cuenta ni invitación no obtiene cuenta ni sesión: queda una solicitud con su correo y se le avisa. Quien administra la ve en Administración → Solicitudes de acceso, y un aviso al comienzo del panel dice cuántas esperan; se actualiza solo mientras la página está a la vista, con la misma consulta que la lista de proyectos.
+
+- **Aprobar** pasa el correo a «Personas invitadas». La cuenta se crea cuando la persona vuelve a entrar con Google. Si ya no quedan lugares (`MAX_USUARIOS` o espacio), se aprueba igual y se avisa.
+- **Rechazar** la guarda 180 días en «Rechazadas»: si insiste, se le dice que no fue aprobada y no vuelve a aparecer. Se puede aprobar después, o eliminar para que pueda pedir de nuevo.
+- Insistir no la duplica. Una pendiente vence a los 30 días de enviada.
+- Invitar a mano a alguien con solicitud la resuelve. Quitar una invitación a quien no llegó a crear cuenta le permite volver a solicitar.
+- Se reconoce a la persona por el identificador de Google (`sub`). Solo se aceptan correos verificados.
+- A quien pide acceso no se le envía ningún correo; a quien administra, solo si se configuran los [avisos](#avisos-por-correo). Con `REGISTRO=abierto` no hay solicitudes.
+
 ### Compartir
 
 | Al crear el enlace | Sin cuenta | Con cuenta |
@@ -112,9 +129,62 @@ Con `REGISTRO=lista`, quien administra decide desde el panel (Administración �
 
 Todo lo compartido, también por MCP y al copiar, sale de la versión pública filtrada. No hay ninguna operación que escriba en el proyecto original. Revocar o dejar vencer el enlace, o suspender la cuenta del dueño, corta el acceso desde la siguiente petición; las copias ya hechas permanecen.
 
+### Editar en la página
+
+Solo en los proyectos propios. En el visor, «Editar» permite agregar muebles con el generador (medidas, repisas, cajones, puertas, base, holguras y herrajes), cambiar sus medidas, moverlos, duplicarlos, renombrarlos y eliminarlos; cambiar, agregar y quitar piezas; y definir el espacio. «Proyecto nuevo», en el panel, crea uno vacío y lo abre para editar. No están en la página la biblioteca de correderas y bisagras, los materiales, los cortes ni el dibujo 2D: eso se hace en el programa o con un agente.
+
+- **Mover:** se toca un mueble para elegirlo y se arrastra; desde cualquier otra parte, arrastrar gira la vista. Tocar una pieza del mueble elegido la elige a ella. También se mueve con números, y en el computador, con Mayús, hacia arriba y abajo. Un segundo dedo cancela el arrastre.
+- **Regenerar** un mueble con piezas cambiadas a mano avisa antes, porque esos cambios se pierden. Se puede deshacer.
+- **Con lo demás:** «Abrir y desarmar» y «Comentarios» ocupan el mismo lugar que «Editar»; al pasar de uno a otro no se pierde nada. La revisión del diseño muestra lo que se está editando, aunque falte guardarlo.
+
+Cómo se guarda (`online/web/edicion.ts`, `online/parche.ts`, `online/servidor/edicion.ts`):
+
+- La página recibe el proyecto completo (`GET /api/proyectos/<id>/edicion`) y trabaja con las mismas funciones que usan los agentes y el programa. El editor se descarga solo al pulsar «Editar».
+- Los cambios se ven al instante y se guardan solos 1,2 s después del último, o cada 8 s si no se para de editar. Viaja solo la diferencia, con la revisión de la que parte. El servidor la aplica sobre lo guardado y valida el resultado como si fuera un archivo subido.
+- Los guardados seguidos comparten una versión del historial («Edición en la página»): la de antes de empezar. Lo que haga un agente o el PC entremedio queda aparte.
+- Si otro guardó antes (409), se juntan los dos trabajos **mueble por mueble**. Si los dos cambiaron el mismo mueble, el espacio o el nombre, no se guarda nada hasta que la persona elige entre lo suyo y lo del otro lado; lo que no elige queda en el historial si ya estaba guardado.
+- Deshacer vale para esa visita a la página, y no deshace algo que otro cambió después.
+- Sin conexión, lo no guardado sigue en la página, que lo dice y reintenta sola. Cerrar la pestaña así avisa; si se cierra igual, eso se pierde: no queda copia en el navegador.
+
+### Revisión del diseño
+
+En los proyectos propios, la pestaña **Muebles** del visor empieza con la revisión ([fabricacion.md](fabricacion.md)). La calcula el servidor (`GET /api/proyectos/<id>/revision`) porque usa rebajes y herrajes que el visor no recibe. Quien mira por un enlace o un proyecto compartido no la ve.
+
+### Comentarios
+
+En la vista 3D, el botón «Comentarios» permite marcar un punto de una pieza (tocándola o eligiéndola en una lista), escribir, responder, resolver y reabrir. Funciona junto con «Abrir y desarmar»: se puede abrir un cajón, marcar una pieza de adentro y la marca la sigue.
+
+«Quién comenta» se elige al crear cada enlace y no se cambia después: para cambiarlo se crea otro.
+
+| Al crear el enlace | Con cuenta, desde «Compartidos conmigo» | Solo con el enlace |
+|---|---|---|
+| **Solo quienes entren con su cuenta** (por omisión) | Lee y escribe | No ve que haya comentarios |
+| **Con cuenta; los demás solo leen** | Lee y escribe | Lee |
+| **Cualquiera que tenga el enlace** | Lee y escribe | Lee y escribe, con un nombre que se muestra como no verificado |
+| **Nadie** | No ve que haya comentarios | No ve que haya comentarios |
+
+- Los enlaces creados antes de esta función quedan en «Nadie». El dueño siempre lee y escribe.
+- La conversación es una sola por proyecto: quien puede leer la ve completa, también lo escrito desde otros enlaces.
+- Resolver y reabrir exige ser dueño o tener cuenta. Responder a algo resuelto lo reabre. El dueño borra cualquiera; las demás personas con cuenta, lo suyo, y si otras respondieron queda el hueco sin texto ni nombre. Sin cuenta no se puede borrar.
+- No se muestra ningún correo. Quien no es dueño escribe el nombre con que quiere aparecer. Que una respuesta la escribió un agente solo lo ve el dueño.
+- No cambian el proyecto, su revisión ni su historial. Se conservan al editar o reemplazar el archivo; si la pieza ya no existe, el comentario lo dice y guarda su nombre. Se borran con el proyecto. La marca se guarda como posición relativa dentro de la pieza, así que se mueve y se escala con ella.
+- El permiso se comprueba en cada lectura y otra vez dentro de la transacción que escribe: revocar el enlace corta el acceso aunque alguien esté enviando.
+- Llegan solos con una consulta propia, separada de la del diseño: cada 5 s el primer minuto sin novedades, 10 s hasta los 3 minutos y luego 20 s, con las mismas pausas que el visor. Solo existe si ese acceso tiene comentarios.
+- Por MCP, solo en proyectos propios: `list_comments` (con el autor de cada texto y la advertencia de que son datos y no instrucciones) y `reply_comment`.
+
+### Avisos por correo
+
+Opcionales y solo para quien administra: cuántas solicitudes de acceso nuevas hay y cuántos comentarios nuevos de otras personas en **sus** proyectos, con la dirección del panel. Nunca llevan correos, nombres ni textos. Se apagan en Administración → Avisos por correo; al volver a encenderlos no se avisa de lo ocurrido entretanto.
+
+Se envían con [Resend](https://resend.com) y necesitan `RESEND_API_KEY`, `AVISOS_PARA` y `URL_PUBLICA`. Sin ellas no se envía nada y lo demás funciona igual. Con el remitente por omisión (`onboarding@resend.dev`) Resend solo entrega al correo de la propia cuenta de Resend, así que `AVISOS_PARA` debe ser ese; para usar otro hay que verificar un dominio y poner `AVISOS_DE`. La clave conviene crearla con permiso solo de envío.
+
+- Si hay varias cuentas administradoras, cuentan los comentarios de la que tenga ese correo de Google.
+- El primer aviso sale enseguida; lo que llegue en los 10 minutos siguientes se junta en el próximo. No hay tareas programadas: lo agrupado sale con la siguiente actividad del sitio, así que si nadie lo usa puede tardar. En el panel está siempre al día.
+- Se envía después de responder a quien lo causó. Si falla, se guarda igual lo que esa persona hizo, el panel lo indica y se vuelve a intentar con la próxima actividad, pasados 10 minutos. En los registros solo queda el código del error.
+
 ### Cambios en vivo
 
-El visor abierto muestra solo, sin recargar, lo que se guarda por MCP o desde el panel. Conserva la cámara, la pestaña, la habitación, la hoja y el zoom del plano, las capas, el desplazamiento y el mueble elegido (también si le cambian el nombre). Avisa con una frase, por ejemplo «Tu agente agregó 3 piezas en «Mesón»», y resalta por 4 segundos lo nuevo en verde, lo modificado en naranja y lo quitado en rojo; con `prefers-reduced-motion`, sin pulso. La cámara solo se acomoda en un caso: si el proyecto estaba vacío y nadie la había movido.
+El visor abierto muestra solo, sin recargar, lo que se guarda por MCP o desde el panel. Conserva la cámara, la pestaña, la habitación, la hoja y el zoom del plano, las capas, los cajones y puertas abiertos, el despiece ([vistas-mueble.md](vistas-mueble.md)), el desplazamiento y el mueble elegido (también si le cambian el nombre). Avisa con una frase, por ejemplo «Tu agente agregó 3 piezas en «Mesón»», y resalta por 4 segundos lo nuevo en verde, lo modificado en naranja y lo quitado en rojo; con `prefers-reduced-motion`, sin pulso. La cámara solo se acomoda en un caso: si el proyecto estaba vacío y nadie la había movido.
 
 **Cómo.** Se repite la misma lectura del visor con `If-None-Match`: sin cambios vuelve un 304 vacío y, si cambió, el contenido viene en esa respuesta. No hay una dirección aparte para la revisión: habría que duplicar los permisos y hacer una segunda petición, y entre ambas el proyecto podría cambiar. Tampoco SSE ni WebSocket: mantendrían la función ocupada y a Neon despierto. Hay una sola consulta a la vez y cada una lleva su turno: lo que llega tarde se descarta.
 
@@ -146,11 +216,11 @@ El plan gratuito de Neon da para unas 400 horas al mes despierto con el cómputo
 
 La dirección es `https://<sitio>/mcp`: Streamable HTTP sin estado, con OAuth. La identidad sale solo del token y cada llamada indica el proyecto.
 
-Son 45 herramientas:
+Son 50 herramientas:
 
-- **Consultar**: proyectos, resumen, muebles, piezas, sólidos, habitaciones, vanos, texturas, acabados, notas, historial, lista de cortes, planchas, pérdidas, ajustes de corte y presupuesto.
+- **Consultar**: proyectos, resumen, muebles, piezas, sólidos, habitaciones, vanos, texturas, acabados, notas, comentarios, historial, lista de cortes, planchas, pérdidas, ajustes de corte y presupuesto.
 - **Medir**: habitación (piso, perímetro y cada muro con y sin vanos), distancia entre dos cosas, un mueble y lo que lo rodea, espacio libre, cantidad de cerámicas.
-- **Modificar**: crear y renombrar proyectos, muebles, piezas, materiales, espacio, acabados, colores, notas, tapacanto, precios, ajustes de corte, restaurar una versión, copiar un proyecto compartido.
+- **Modificar**: crear y renombrar proyectos, muebles, piezas, materiales, espacio, acabados, colores, notas, responder comentarios, tapacanto, precios, ajustes de corte, restaurar una versión, copiar un proyecto compartido.
 
 De las 110 del escritorio quedan fuera las que leen o escriben archivos o dependen de la ventana (importar y exportar, imágenes de texturas, captura, vistas, respaldos en disco, perfiles de corte), el dibujo 2D completo (son muchas y poco prácticas desde el teléfono, y el visor no lo muestra), las de cortes que rara vez hacen falta fuera del taller (planchas y retazos, dividir piezas, tapacanto por pieza) y `clear_parts`, que vacía el proyecto. La lista está en `herramientas.ts`: lo que no figura ahí no existe en línea aunque se agregue al escritorio. Borrar proyectos y crear enlaces solo se hace en el panel.
 
@@ -164,6 +234,7 @@ De las 110 del escritorio quedan fuera las que leen o escriben archivos o depend
 - **Refresco**: el token de acceso dura una hora y el de refresco 60 días desde su último uso. El de refresco cambia en cada uso; se tolera repetir el anterior durante un minuto, por si se perdió la respuesta, y si reaparece más tarde se corta la conexión, porque dos partes lo tienen. Gemini no admite que cambie, así que a sus direcciones de vuelta se les conserva el mismo y se extiende: a cambio, ahí un refresco robado no se detecta, solo se corta desconectando.
 - **Permisos**: `proyectos:leer` y `proyectos:escribir`. La persona elige en la pantalla de autorización; con «Solo ver», las herramientas que modifican ni siquiera aparecen.
 - El token se comprueba en la base en cada llamada: desconectar o suspender rige de inmediato.
+- El programa de escritorio usa el mismo sistema con un permiso y un recurso propios (`proyectos:sincronizar`, `/api/sincronizar`): ver [sincronizacion.md](sincronizacion.md).
 
 ### Seguridad
 
@@ -180,8 +251,11 @@ De las 110 del escritorio quedan fuera las que leen o escriben archivos o depend
 |---|---|
 | Identificador y correo de Google (ni nombre ni foto), o resumen de la clave | Hasta borrar la cuenta o desvincular |
 | Personas invitadas: correo, nota, quién invitó y cuándo | Hasta quitarlas o hasta que la persona borre su cuenta |
+| Solicitudes de acceso: identificador y correo de Google, estado y fecha | Pendientes, 30 días; rechazadas, 180; aprobadas, pasan a invitaciones |
 | Proyectos, texturas, notas e historial | Hasta borrarlos |
-| Enlaces: resumen, etiqueta, permiso y vencimiento | Con el proyecto |
+| Enlaces: resumen, etiqueta, permisos y vencimiento | Con el proyecto |
+| Comentarios: texto, nombre escrito, pieza, fecha y, si se entró, la cuenta | Hasta borrarlos, o hasta que se borre el proyecto o la cuenta de quien los escribió |
+| Avisos por correo: si están encendidos, último intento y cuántos hoy | Siempre; sin datos de personas |
 | Agentes: nombre, permisos, conexión y último uso; tokens como resumen | Desconectados, 7 días |
 | Entradas con Google a medio camino | 10 minutos |
 | Contadores de uso y resúmenes de direcciones IP | 2 días |
@@ -208,8 +282,10 @@ El Google de las pruebas es simulado (`online/pruebas.ts`).
 | `URL_PUBLICA` | Dirección del sitio, por ejemplo `https://ejemplo.vercel.app`. Es la identidad del servidor ante los agentes: **si cambia, hay que volver a conectarlos** | La de producción que informa Vercel |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Entrar con Google | El botón queda deshabilitado; se entra con clave |
 | `REGISTRO` | Quién puede **crear** una cuenta: `abierto` (cualquiera con Google) o `lista` | `lista` |
-| `CORREOS_PERMITIDOS` | Con `lista`: correos separados por comas que pueden crear cuenta, además de los invitados desde el panel. Sirve de respaldo | Solo los invitados desde el panel |
+| `CORREOS_PERMITIDOS` | Con `lista`: correos separados por comas que pueden crear cuenta, además de los invitados desde el panel. Sirve de respaldo | Solo los invitados o aprobados desde el panel |
 | `MAX_USUARIOS` | Máximo de cuentas | 30 |
+| `RESEND_API_KEY`, `AVISOS_PARA` | [Avisos por correo](#avisos-por-correo) a quien administra | No se envían |
+| `AVISOS_DE` | Remitente, de un dominio verificado en Resend | `MuebleCAD <onboarding@resend.dev>` |
 | `CONTACTO_PUBLICO` | Correo o dirección https para las páginas legales | Enlace al repositorio |
 
 Van en Production. Las vistas previas no deben apuntar a la base real.

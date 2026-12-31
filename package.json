@@ -1,6 +1,6 @@
 {
   "name": "mueblecad",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Diseño 3D de muebles en madera con lista de cortes, optimización de planchas y agente MCP",
@@ -24,7 +24,7 @@
     "typecheck": "tsc --noEmit",
     "build:web": "vite build",
     "app": "vite build && electron .",
-    "dist": "vite build && node build/build-mcp.cjs && electron-builder --win nsis --publish never",
+    "dist": "vite build && node build/build-mcp.cjs && node build/build-electron.cjs && electron-builder --win nsis --publish never",
     "icon": "electron build/make-icon.cjs",
     "build:mcp": "node build/build-mcp.cjs",
     "online:build": "tsx online/construir.ts",
@@ -43,6 +43,8 @@
     "pdfjs-dist": "6.5.438",
     "pg": "8.23.1",
     "three": "0.170.0",
+    "three-gpu-pathtracer": "0.0.23",
+    "three-mesh-bvh": "0.7.8",
     "web-ifc": "0.0.81",
     "zod": "4.6.7"
   },
@@ -53,6 +55,7 @@
     "@types/three": "0.170.0",
     "electron": "45.7.0",
     "electron-builder": "26.18.1",
+    "electron-updater": "6.8.11",
     "esbuild": "0.28.2",
     "tsx": "4.23.15",
     "typescript": "5.9.3",
@@ -71,7 +74,7 @@
       "tar": "8.1.5"
     }
   },
-  "main": "electron/main.cjs",
+  "main": "electron/inicio.cjs",
   "author": "Contribuidores de MuebleCAD",
   "build": {
     "appId": "local.mueblecad",
@@ -83,6 +86,7 @@
       "dist/**",
       "electron/**",
       "dist-mcp/**",
+      "dist-electron/**",
       "server/*.cjs",
       "docs/ejemplos/porton.json",
       "build/icon.png",

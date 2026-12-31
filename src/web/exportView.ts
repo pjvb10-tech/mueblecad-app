@@ -179,7 +179,7 @@ async function sheetCells(env: ExportEnv, o: ExportOpts): Promise<SheetCell[]> {
       const base = baseSize(env);
       const w = 1600, h = Math.round((1600 * base.h) / base.w);
       const view = o.view === 'current' ? 'current' : o.view;
-      const c = render3d(env, { view: view === 'current' ? 'iso' : view, proj: o.proj, w, h, bg: '#ffffff', grid: false, labels: false });
+      const c = env.viewer.assembled(() => render3d(env, { view: view === 'current' ? 'iso' : view, proj: o.proj, w, h, bg: '#ffffff', grid: false, labels: false }));
       cells.push({ title: STD_VIEWS[view === 'current' ? 'iso' : view].label + ' (3D)', content: { kind: 'image', image: jpegToPdfImage(await jpegBytes(c)) } });
     } else if (p === 'draw') {
       const d = env.drawings.realDrawing();

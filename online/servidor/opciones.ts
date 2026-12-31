@@ -19,7 +19,9 @@ export interface Opciones {
   correos: string[];
   /** Dónde escribir a quien administra la plataforma; sin él, las páginas legales enlazan al repositorio. */
   contacto?: string;
-  /** Para leer los documentos de los clientes OAuth. */
+  /** Avisos por correo a quien administra (Resend). También hace falta `url`: la dirección que va en el correo no puede salir de la petición. */
+  correo?: { clave: string; para: string; de: string };
+  /** Para leer los documentos de los clientes OAuth y enviar correos. */
   buscar: typeof fetch;
 }
 
@@ -31,6 +33,7 @@ export function opcionesDeEntorno(env: Record<string, string | undefined> = proc
   const id = v('GOOGLE_CLIENT_ID'), secreto = v('GOOGLE_CLIENT_SECRET');
   // la dirección de producción fija evita que una vista previa o un alias se presente como otro servidor de autorización
   const url = v('URL_PUBLICA') ?? (v('VERCEL_PROJECT_PRODUCTION_URL') && `https://${v('VERCEL_PROJECT_PRODUCTION_URL')}`);
+  const resend = v('RESEND_API_KEY'), para = v('AVISOS_PARA');
   return opciones({
     limites: { ...LIMITES, ...(Number.isInteger(maximo) && maximo > 0 ? { usuarios: maximo } : {}) },
     url: url?.replace(/\/+$/, ''),
@@ -38,5 +41,6 @@ export function opcionesDeEntorno(env: Record<string, string | undefined> = proc
     registro: v('REGISTRO') === 'abierto' ? 'abierto' : 'lista',
     correos: (v('CORREOS_PERMITIDOS') ?? '').split(',').map((c) => c.trim().toLowerCase()).filter(Boolean),
     contacto: v('CONTACTO_PUBLICO'),
+    correo: resend && para ? { clave: resend, para, de: v('AVISOS_DE') ?? 'MuebleCAD <onboarding@resend.dev>' } : undefined,
   });
 }

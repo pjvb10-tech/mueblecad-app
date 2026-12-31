@@ -10,6 +10,11 @@ import { iguales, resumen, secreto } from './seguridad';
  * indicador de recurso (RFC 8707), `iss` en las respuestas (RFC 9207), refresco y revocación (RFC 7009).
  */
 export const LEER = 'proyectos:leer', ESCRIBIR = 'proyectos:escribir', SIN_CONEXION = 'offline_access';
+/**
+ * Permiso del programa de escritorio para mantener iguales sus proyectos y las copias en línea. Va con su propio recurso: un agente no lo puede
+ * pedir para el MCP, y el token del escritorio no sirve en el MCP. No se anuncia en los metadatos.
+ */
+export const SINCRONIZAR = 'proyectos:sincronizar';
 const ACCESO_SEG = 3600, REFRESCO_DIAS = 60, CODIGO_SEG = 60;
 /** Un refresco ya canjeado se admite otra vez durante este margen: si la respuesta se perdió, el cliente reintenta con el mismo. */
 const MARGEN_SEG = 60;
@@ -28,6 +33,8 @@ export type OAuth = ReturnType<typeof crearOAuth>;
 export function crearOAuth(bd: BD, op: Opciones) {
   const lim = op.limites;
   const recursoDe = (base: string) => `${base}/mcp`;
+  const recursoSincronizar = (base: string) => `${base}/api/sincronizar`;
+  const recursos = (base: string) => [recursoDe(base), recursoSincronizar(base)];
 
   // --- metadatos ------------------------------------------------------------------------------------
 
@@ -96,19 +103,23 @@ export function crearOAuth(bd: BD, op: Opciones) {
     if (p.get('response_type') !== 'code') return mal('unsupported_response_type', 'Se requiere response_type=code');
     const reto = p.get('code_challenge') ?? '';
     if (p.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(reto)) return mal('invalid_request', 'Se requiere PKCE con S256');
-    const recurso = p.get('resource') ?? recursoDe(base); // hay un solo recurso: sin el parametro, es este
+    const recurso = p.get('resource') ?? recursoDe(base); // sin el parámetro, es el MCP
+    if (recurso === recursoSincronizar(base) && destino === 'local') {
+      if (!(p.get('scope') ?? '').split(' ').includes(SINCRONIZAR)) return mal('invalid_scope', `Permiso disponible: ${SINCRONIZAR}`);
+      return { cliente: c, destino, redireccion, estado, reto, pide: [SINCRONIZAR, SIN_CONEXION], recurso };
+    }
     if (recurso !== recursoDe(base)) return mal('invalid_target', `El recurso debe ser ${recursoDe(base)}`);
     const pedidos = (p.get('scope') ?? '').split(' ').filter(Boolean), pide = [LEER, ESCRIBIR, SIN_CONEXION].filter((s) => !pedidos.length || pedidos.includes(s));
     if (!pide.includes(LEER) && !pide.includes(ESCRIBIR)) return mal('invalid_scope', `Permisos disponibles: ${LEER} ${ESCRIBIR}`);
     return { cliente: c, destino, redireccion, estado, reto, pide, recurso };
   }
 
-  const describir = (s: Solicitud) => ({ destino: NOMBRE_DESTINO[s.destino], tipo: s.destino, nombre: s.cliente.nombre as string, vuelve: new URL(s.redireccion).host, puedeEscribir: s.pide.includes(ESCRIBIR) });
+  const describir = (s: Solicitud) => ({ destino: NOMBRE_DESTINO[s.destino], tipo: s.destino, nombre: s.cliente.nombre as string, vuelve: new URL(s.redireccion).host, puedeEscribir: s.pide.includes(ESCRIBIR), ...(s.pide.includes(SINCRONIZAR) ? { sincroniza: true } : {}) });
 
   /** La persona aceptó o rechazó. Devuelve a dónde llevar el navegador. */
   async function decidir(usuario: string, s: Solicitud, o: { aceptar: boolean; escribir: boolean }, base: string): Promise<string> {
     if (!o.aceptar) return conParametros(s.redireccion, { error: 'access_denied', error_description: 'La persona no autorizó la conexión', state: s.estado, iss: base });
-    const permisos = [LEER, ...(o.escribir && s.pide.includes(ESCRIBIR) ? [ESCRIBIR] : []), ...(s.pide.includes(SIN_CONEXION) ? [SIN_CONEXION] : [])].join(' ');
+    const permisos = s.pide.includes(SINCRONIZAR) ? s.pide.join(' ') : [LEER, ...(o.escribir && s.pide.includes(ESCRIBIR) ? [ESCRIBIR] : []), ...(s.pide.includes(SIN_CONEXION) ? [SIN_CONEXION] : [])].join(' ');
     const codigo = secreto();
     await limpiar(bd.q);
     await bd.tx(async (q) => {
@@ -160,7 +171,8 @@ export function crearOAuth(bd: BD, op: Opciones) {
   async function token(req: Request, base: string): Promise<Response> {
     const p = await formulario(req), c = await autenticar(req, p);
     const recurso = p.get('resource');
-    if (recurso !== null && recurso !== recursoDe(base)) throw new ErrorOAuth('invalid_target', `El recurso debe ser ${recursoDe(base)}`);
+    if (recurso !== null && !recursos(base).includes(recurso)) throw new ErrorOAuth('invalid_target', `El recurso debe ser ${recursoDe(base)}`);
+    const validos = recurso === null ? recursos(base) : [recurso];
     const invalido = (m: string) => new ErrorOAuth('invalid_grant', m);
 
     if (p.get('grant_type') === 'authorization_code') {
@@ -168,8 +180,8 @@ export function crearOAuth(bd: BD, op: Opciones) {
       const r = await bd.tx(async (q) => {
         // el código se gasta con el primer intento, salga bien o mal
         const [k] = await q(`update oauth_codigos k set usado = now() from conexiones c join usuarios u on u.id = c.usuario_id
-          where k.hash = $1 and k.usado is null and k.caduca > now() and c.id = k.conexion_id and c.cliente_id = $2 and c.recurso = $3 and ${VIVA}
-          returning k.conexion_id, k.reto, k.redireccion, c.permisos`, [hash, c.id, recursoDe(base)]);
+          where k.hash = $1 and k.usado is null and k.caduca > now() and c.id = k.conexion_id and c.cliente_id = $2 and c.recurso = any($3::text[]) and ${VIVA}
+          returning k.conexion_id, k.reto, k.redireccion, c.permisos`, [hash, c.id, validos]);
         if (!k) {
           // un código que vuelve ya usado pudo ser robado: se corta lo que se emitió con él
           const [viejo] = await q('select conexion_id from oauth_codigos where hash = $1 and usado is not null', [hash]);
@@ -189,7 +201,7 @@ export function crearOAuth(bd: BD, op: Opciones) {
       const r = await bd.tx(async (q) => {
         const [t] = await q(`select t.hash, t.conexion_id, t.permisos, c.rota, t.usado is not null as usado, t.usado < now() - $3 * interval '1 second' as tarde
           from oauth_tokens t join conexiones c on c.id = t.conexion_id join usuarios u on u.id = c.usuario_id
-          where t.hash = $1 and t.tipo = 'refresco' and t.caduca > now() and c.cliente_id = $2 and c.recurso = $4 and ${VIVA} for update of t`, [resumen(viejo), c.id, MARGEN_SEG, recursoDe(base)]);
+          where t.hash = $1 and t.tipo = 'refresco' and t.caduca > now() and c.cliente_id = $2 and c.recurso = any($4::text[]) and ${VIVA} for update of t`, [resumen(viejo), c.id, MARGEN_SEG, validos]);
         if (!t) return null;
         if (t.tarde) { await cortar(q, t.conexion_id); return null; } // reutilización: dos tienen el mismo token, así que se corta a ambos
         // se puede pedir menos; lo que no se autorizó se ignora (hay clientes que repiten aquí lo que pidieron al principio)
@@ -216,13 +228,13 @@ export function crearOAuth(bd: BD, op: Opciones) {
     return responder({}); // RFC 7009: igual respuesta exista o no
   }
 
-  /** Token de una petición al MCP. Se comprueba en la base cada vez: revocar, suspender o desconectar rige desde la siguiente llamada. */
-  async function acceso(req: Request, base: string): Promise<Acceso | null> {
+  /** Token de una petición al MCP (o a la sincronización, si se indica su recurso). Se comprueba en la base cada vez: revocar, suspender o desconectar rige desde la siguiente llamada. */
+  async function acceso(req: Request, base: string, recurso = recursoDe(base)): Promise<Acceso | null> {
     const t = /^Bearer (mca_[A-Za-z0-9_-]{43})$/i.exec(req.headers.get('authorization') ?? '')?.[1];
     if (!t) return null;
     const [f] = await bd.q(`select c.id, c.usuario_id, c.nombre, c.destino, t.permisos, coalesce(c.ultimo_uso < now() - interval '5 minutes', true) as anotar
       from oauth_tokens t join conexiones c on c.id = t.conexion_id join usuarios u on u.id = c.usuario_id
-      where t.hash = $1 and t.tipo = 'acceso' and t.caduca > now() and c.recurso = $2 and ${VIVA}`, [resumen(t), recursoDe(base)]);
+      where t.hash = $1 and t.tipo = 'acceso' and t.caduca > now() and c.recurso = $2 and ${VIVA}`, [resumen(t), recurso]);
     if (!f) return null;
     if (f.anotar) await bd.q('update conexiones set ultimo_uso = now() where id = $1', [f.id]);
     return { conexion: f.id, usuario: f.usuario_id, cliente: f.destino === 'local' ? f.nombre : NOMBRE_DESTINO[f.destino as Destino], permisos: f.permisos.split(' ') };
@@ -232,7 +244,7 @@ export function crearOAuth(bd: BD, op: Opciones) {
 
   const conexiones = async (usuario: string) => (await bd.q(`select c.id, c.nombre, c.destino, c.permisos, c.creada, c.ultimo_uso from conexiones c
     where c.usuario_id = $1 and c.revocada is null and exists (select 1 from oauth_tokens t where t.conexion_id = c.id and t.caduca > now()) order by coalesce(c.ultimo_uso, c.creada) desc`, [usuario]))
-    .map((c) => ({ id: c.id, nombre: c.nombre, destino: NOMBRE_DESTINO[c.destino as Destino], escribe: c.permisos.split(' ').includes(ESCRIBIR), creada: c.creada, ultimoUso: c.ultimo_uso }));
+    .map((c) => ({ id: c.id, nombre: c.nombre, destino: NOMBRE_DESTINO[c.destino as Destino], escribe: c.permisos.split(' ').includes(ESCRIBIR), sincroniza: c.permisos.split(' ').includes(SINCRONIZAR), creada: c.creada, ultimoUso: c.ultimo_uso }));
   async function desconectar(usuario: string, id: string) {
     await bd.tx(async (q) => {
       const [c] = await q('select id from conexiones where id = $1 and usuario_id = $2 and revocada is null', [id, usuario]);
@@ -265,5 +277,5 @@ export function crearOAuth(bd: BD, op: Opciones) {
     }
   }
 
-  return { solicitud, describir, decidir, acceso, conexiones, desconectar, atender, recursoDe };
+  return { solicitud, describir, decidir, acceso, conexiones, desconectar, atender, recursoDe, recursoSincronizar };
 }

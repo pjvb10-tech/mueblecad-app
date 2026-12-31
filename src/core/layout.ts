@@ -1,5 +1,6 @@
 import type { Part, Project, Vec3 } from './types';
-import { groupOf, rebuildCabinet } from './furniture';
+import { clearanceOf } from './fittings';
+import { cabinetOrigin, groupOf, rebuildCabinet } from './furniture';
 import { partBounds } from './solids';
 import { cleanMm } from './units';
 
@@ -21,13 +22,14 @@ export function fitToRoom(project: Project, mode: FitMode): string {
   if (!room) return 'Primero define el espacio.';
   const parts = movable(project);
   if (!parts.length) return 'No hay muebles.';
-  const minX = Math.min(...parts.map((p) => partBounds(p).min[0]));
-  const maxX = Math.max(...parts.map((p) => partBounds(p).max[0]));
+  const clear = (p: Part) => clearanceOf(project.cabinets?.[groupOf(p)]); // las holguras de cada mueble cuentan como parte de él
+  const minX = Math.min(...parts.map((p) => partBounds(p).min[0] - clear(p).left));
+  const maxX = Math.max(...parts.map((p) => partBounds(p).max[0] + clear(p).right));
 
   if (mode === 'back') {
     const groups = new Map<string, Part[]>();
     for (const p of parts) groups.set(groupOf(p), [...(groups.get(groupOf(p)) ?? []), p]);
-    for (const g of groups.values()) shift(g, 2, -Math.min(...g.map((p) => partBounds(p).min[2])));
+    for (const g of groups.values()) shift(g, 2, -Math.min(...g.map((p) => partBounds(p).min[2] - (project.cabinets?.[groupOf(p)]?.faceBack ? 0 : clear(p).back))));
     return `${groups.size} muebles pegados al muro del fondo.`;
   }
   if (mode === 'left') { shift(parts, 0, -minX); return 'Conjunto pegado al muro izquierdo.'; }
@@ -38,8 +40,8 @@ export function fitToRoom(project: Project, mode: FitMode): string {
   const mods = [...new Set(parts.map(groupOf))]
     .filter((g) => project.cabinets?.[g] && project.cabinets[g].kind !== 'corner')
     .map((g) => {
-      const gp = parts.filter((p) => groupOf(p) === g);
-      return { name: g, x: Math.min(...gp.map((p) => p.position[0])), width: project.cabinets![g].width, pos: [0, 1, 2].map((i) => Math.min(...gp.map((p) => p.position[i]))) as Vec3 };
+      const pos = cabinetOrigin(project, g) as Vec3;
+      return { name: g, x: pos[0], width: project.cabinets![g].width, pos };
     });
   if (!mods.length) return 'No hay muebles generados que se puedan estirar.';
   const lo = Math.min(...mods.map((m) => m.x));

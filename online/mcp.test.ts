@@ -29,20 +29,21 @@ const LLAMADAS: Record<string, Record<string, unknown>> = {
   list_versions: {}, restore_version: { version: 1 }, get_project: {}, list_notes: {}, measure_room: { room: 'H1' }, measure_distance: { desde: { mueble: 'Mesón' }, hasta: { punto: [0, 0, 0] } }, measure_furniture: { mueble: 'Mesón' }, free_space: { room: 'H1' },
   rename_project: { nombre: 'Otro' }, save_note: { texto: 'Hola' }, remove_note: { numero: 1 }, add_color: { id: 'gris', nombre: 'Gris', color: '#888888' },
   list_furniture: {}, list_parts: {}, get_solids: {}, list_rooms: {}, describe_room: { room: 'H1' }, list_openings: {}, list_textures: {}, get_finishes: {}, estimate_tiles: { room: 'H1', w: 600, h: 600 }, get_cutlist: {}, optimize_cuts: {}, get_cut_report: {}, get_cut_settings: {}, get_budget: {},
+  check_design: {}, get_hardware_models: {}, set_hardware_models: { slide: 'lateral' },
   add_part: { name: 'Repisa', size: [500, 18, 300], position: [0, 900, 0], material: 'mel18' }, update_part: { id: 'p1', name: 'Base 2' }, batch_parts: { update: [{ id: 'p1', position: [1300, 0, 600] }] }, remove_part: { id: 'p1' }, add_cabinet: { name: 'Mueble A', width: 800, height: 700, depth: 500 }, resize_furniture: { group: 'Mueble A', width: 900 },
   move_furniture: { group: 'Mesón', x: 1000 }, remove_furniture: { group: 'Mesón' }, add_material: { id: 'mdf15', name: 'MDF 15', thickness: 15 }, set_room: { width: 3000 }, set_room_name: { room: 'H1', name: 'Taller' }, set_finish: { room: 'H1', surface: 'floor', texture: 'gris' }, clear_finish: { room: 'H1' }, auto_edges: {}, set_prices: { edgePrice: 100 }, set_cut_settings: { kerf: 4 },
 };
 
 test('conjunto de herramientas: acotado, con anotaciones, y sin nada de archivos ni de otros proyectos', async () => {
   const n = await entrar('ana'), a = await conectar(n), { j } = await llamarMcp(s.url, a.acceso, 'tools/list'), tools = j.result.tools as any[];
-  assert.ok(tools.length <= 45, String(tools.length));
-  assert.deepEqual(tools.map((t) => t.name).sort(), ['copy_shared_project', 'create_project', 'list_projects', ...Object.keys(LLAMADAS)].sort());
+  assert.ok(tools.length <= 50, String(tools.length));
+  assert.deepEqual(tools.map((t) => t.name).sort(), ['copy_shared_project', 'create_project', 'list_projects', 'list_comments', 'reply_comment', ...Object.keys(LLAMADAS)].sort());
   for (const t of tools) {
     assert.equal(typeof t.annotations.readOnlyHint, 'boolean');
     assert.equal(typeof t.annotations.destructiveHint, 'boolean');
     assert.ok(t.title && t.description, t.name);
     if (!['list_projects', 'create_project'].includes(t.name)) assert.ok(t.inputSchema.required.includes('proyecto'), t.name);
-    if (!t.annotations.readOnlyHint && !['create_project', 'copy_shared_project'].includes(t.name)) assert.ok(t.inputSchema.required.includes('revision'), t.name);
+    if (!t.annotations.readOnlyHint && !['create_project', 'copy_shared_project', 'reply_comment'].includes(t.name)) assert.ok(t.inputSchema.required.includes('revision'), t.name);
     assert.doesNotMatch(JSON.stringify(t.inputSchema.properties), /"(path|file|filename|base64|folder)":/, t.name);
   }
   assert.ok(tools.filter((t) => /^(remove|clear|restore)_/.test(t.name)).every((t) => t.annotations.destructiveHint));
@@ -135,7 +136,7 @@ test('permiso de solo lectura: las herramientas que modifican no existen', async
     assert.equal(a.scope, 'proyectos:leer offline_access');
     const tools = (await llamarMcp(s.url, a.acceso, 'tools/list')).j.result.tools as any[];
     assert.ok(tools.length > 10 && tools.every((t) => t.annotations.readOnlyHint));
-    for (const h of [...HERRAMIENTAS.filter((x) => x.modo === 'escribir').map((x) => x.nombre), 'create_project', 'restore_version']) assert.ok((await herramienta(s.url, a.acceso, h, { proyecto: p.id, revision: 1, nombre: 'x', ...LLAMADAS[h] })).mal, h);
+    for (const h of [...HERRAMIENTAS.filter((x) => x.modo === 'escribir').map((x) => x.nombre), 'create_project', 'restore_version', 'reply_comment']) assert.ok((await herramienta(s.url, a.acceso, h, { proyecto: p.id, revision: 1, nombre: 'x', ...LLAMADAS[h] })).mal, h);
   }
   assert.equal((await n.pedir('GET', '/api/proyectos')).j.proyectos[0].revision, 1);
 });

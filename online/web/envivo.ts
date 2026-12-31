@@ -25,7 +25,7 @@ const PACIENCIA = 25_000;
 export type Estado = 'vivo' | 'error' | 'pausa' | 'oculta' | 'fin';
 
 export interface Reloj { ahora(): number; en(ms: number, f: () => void): unknown; quitar(id: unknown): void }
-const DEL_SISTEMA: Reloj = { ahora: () => performance.now(), en: (ms, f) => setTimeout(f, ms), quitar: (id) => clearTimeout(id as ReturnType<typeof setTimeout>) };
+export const DEL_SISTEMA: Reloj = { ahora: () => performance.now(), en: (ms, f) => setTimeout(f, ms), quitar: (id) => clearTimeout(id as ReturnType<typeof setTimeout>) };
 
 export interface Opciones<T> {
   pedir: (huella: string, senal: AbortSignal) => Promise<Response>;
@@ -66,6 +66,8 @@ export class EnVivo<T> {
   }
   /** Lo que se tiene acaba de cambiar por otra vía: la respuesta que venga en camino ya es vieja. */
   descartar() { if (this.corte) { this.soltar(); this.programar(0); } }
+  /** Ya se tiene lo que el servidor guardó con esta huella (lo mandó esta misma página): no hace falta traerlo. */
+  tengo(huella: string) { this.huella = huella; this.ultimoCambio = this.reloj.ahora(); this.descartar(); }
   /** Termina para siempre (se cerró la sesión de la página). */
   terminar(motivo?: number) { this.soltar(); this.poner('fin', motivo); }
 

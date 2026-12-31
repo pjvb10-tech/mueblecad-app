@@ -86,6 +86,10 @@
     .fp-tile small { font-size: 10px; line-height: 1.15; overflow: hidden; max-height: 24px; }
     #fpAdd { margin-top: 10px; } #fpAdd summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
     .finpanel .row button { padding: 4px 8px; }
+    #lookPanel { position: absolute; top: 56px; right: 12px; width: 320px; max-height: calc(100% - 120px); z-index: 6; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.18); padding: 10px 12px 12px; }
+    #checkPanel { display: block; } #checkPanel[hidden], #view.mode2d #lookPanel, #view.mode2d #checkPanel { display: none; }
+    #checkBtn.bad { color: #b91c1c; font-weight: 600; } #checkBtn.on { background: var(--accent-soft); }
+    #fitBody { max-height: 68vh; overflow: auto; padding-right: 6px; } #fitBody fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 8px 14px 12px; } #fitBody legend { font-weight: 600; padding: 0 6px; }
     #warn { position: absolute; top: 56px; left: 12px; background: #fef3c7; color: #92400e; font-size: 12px; padding: 6px 10px; border-radius: 6px; max-width: 60%; display: none; }
     #agent { position: absolute; right: 12px; bottom: 12px; width: 340px; max-width: 46%; background: rgba(17,24,39,.92); color: #e5e7eb; border-radius: 10px; font-size: 12px; display: none; z-index: 5; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
     #agentHead { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; }
@@ -213,12 +217,16 @@
           <button id="layersBtn">Capas ▾</button>
           <div class="popmenu" id="layersMenu"></div>
         </div>
+        <div class="group"><button id="lookBtn" aria-expanded="false" aria-controls="lookPanel" title="Abrir cajones y puertas, ver por dentro, separar las piezas o ver un solo mueble. Solo cambia la vista">Abrir y desarmar</button></div>
         <div class="group"><button id="realistic" class="on" title="Texturas de madera y sombras">Realista</button></div>
         <div class="group"><button id="grid" class="on" title="Muestra u oculta la cuadrícula del suelo (se ajusta al zoom)">Cuadrícula</button></div>
         <div class="group"><button id="floors" title="Acabados: texturas de cerámica, porcelanato o pintura en pisos y muros de cada habitación">Acabados</button></div>
+        <div class="group"><button id="checkBtn" aria-expanded="false" aria-controls="checkPanel" title="Busca piezas que chocan o están sueltas, cajones y puertas que no abren, y holguras que faltan. Solo informa">Revisar diseño</button></div>
         <div class="group"><button id="shot">Capturar imagen</button></div>
       </div>
       <div id="finPanel" class="finpanel"></div>
+      <div id="lookPanel" class="mirar" hidden></div>
+      <div id="checkPanel" class="finpanel" role="region" aria-label="Revisar diseño" hidden></div>
       <div id="warn"></div>
       <div class="hint">Arrastra para girar · rueda: zoom · clic derecho: mover vista · con un mueble seleccionado, arrástralo (Shift = subir/bajar)</div>
       <div id="agent"><div id="agentHead"><span class="dot"></span><b id="agentState">Agente</b><span id="agentLast"></span></div><div id="agentLog"></div></div>
@@ -248,6 +256,8 @@
           <label>Altura Y (mm) <input id="fY" type="number" min="0" /></label>
           <label id="fWingBBox" style="display:none">Brazo Z (mm) <input id="fWingB" type="number" min="200" /></label>
           <label>Puertas (0 = auto) <input id="fDoorN" type="number" min="0" value="0" /></label>
+          <label>Base <select id="fBase"><option value="">Sin base</option><option value="zocalo">Zócalo</option><option value="patas">Patas</option></select></label>
+          <label>Alto de la base (mm) <input id="fBaseH" type="number" min="20" value="100" disabled /></label>
           <label class="wide">Material del cuerpo <select id="fMat"></select></label>
           <label class="check wide"><input id="fBack" type="checkbox" checked /> Con fondo delgado</label>
           <label class="check wide"><input id="fRebate" type="checkbox" checked /> Fondo embutido en rebaje de los laterales</label>
@@ -428,6 +438,12 @@
       </div>
       <div class="actions"><button value="cancel">Cancelar</button><button value="ok" class="primary">Descargar .nc</button></div>
     </form>
+  </dialog>
+
+  <dialog id="dlgFittings" class="wide">
+    <h3>Correderas y bisagras</h3>
+    <div id="fitBody"></div>
+    <div class="actions"><button type="button" id="fitClose" class="primary">Cerrar</button></div>
   </dialog>
 
   <dialog id="dlgMaterials" class="wide">

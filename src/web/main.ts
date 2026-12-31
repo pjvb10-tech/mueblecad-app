@@ -1,4 +1,4 @@
-import { defaultHardware, defaultProject, type CabinetSpec, type Material, type Part, type Project, type Room, type Vec3 } from '../core/types';
+import { defaultHardware, defaultProject, type CabinetBase, type CabinetSpec, type Material, type Part, type Project, type Room, type Vec3 } from '../core/types';
 import { addCabinet, groupOf, layerOf, nextId, rebuildCabinet } from '../core/furniture';
 import { cutList, cutPiece, isShaped, nest, rebateText, type NestingResult } from '../core/nesting';
 import { applyAutoEdges, edgeMeters } from '../core/edges';
@@ -10,10 +10,13 @@ import { describeSolid, isRotated, isSolid, partBounds, validatePart } from '../
 import { livePaused } from './livePause';
 import { dialogClosed, onAnyDialogClosed } from './dialogClose';
 import { setupConnectDialog } from './connectDialog';
+import { setupEnLinea } from './enLinea';
 import { setupPlanDialog } from './planDialog';
 import { refreshElevButton, setupElevations } from './elevDialog';
 import { refreshIdsButton, setupIds } from './idDialog';
 import { setupFinishes } from './finishPanel';
+import { setupLook } from './lookPanel';
+import { setupDesign } from './designUi';
 import type { TextureItem } from '../core/finish';
 import { Viewer, type FlashItem, type ViewName } from './viewer';
 import { History } from './history';
@@ -27,6 +30,8 @@ import { setupHatchBlocks } from './hatchBlocksUi';
 import { setupImport } from './importDialog';
 import { setupExportModel } from './exportModelDialog';
 import { setupExport } from './exportDialog';
+import { setupPhoto } from './photoDialog';
+import { setupUpdates } from './updatesUi';
 import { setupCutSettings } from './cutSettingsUi';
 import { setupCutExport } from './cutExportUi';
 import { McadError, mcadFileName, parseMcad, serializeMcad } from '../core/mcad';
@@ -144,13 +149,14 @@ function flashChanges(old: Project, cur: Project) {
   const count = { nuevas: 0, modificadas: 0, borradas: 0 };
   for (const [id, p] of now) {
     const o = before.get(id);
-    if (!o) { count.nuevas++; items.push({ ...partBounds(p), kind: 'new' }); } else if (JSON.stringify(o) !== JSON.stringify(p)) { count.modificadas++; items.push({ ...partBounds(p), kind: 'edit' }); }
+    if (!o) { count.nuevas++; items.push({ ...partBounds(p), ids: [id], kind: 'new' }); } else if (JSON.stringify(o) !== JSON.stringify(p)) { count.modificadas++; items.push({ ...partBounds(p), ids: [id], kind: 'edit' }); }
   }
-  for (const [id, p] of before) if (!now.has(id)) { count.borradas++; items.push({ ...partBounds(p), kind: 'del' }); }
+  for (const [id, p] of before) if (!now.has(id)) { count.borradas++; items.push({ ...partBounds(p), ids: [id], kind: 'del' }); }
   const dr = drawings.changes(old, cur); // dibujos 2D: resalta en el lienzo y devuelve las cajas 3D
   items.push(...dr.items);
   if (!items.length) return;
-  viewer.flash(items.slice(0, 400));
+  // con una vista de mueble activa se resalta donde se ven las piezas: hay que esperar a que se dibujen
+  if (look.isOpen()) setTimeout(() => viewer.flash(items.slice(0, 400)), 0); else viewer.flash(items.slice(0, 400));
   const txt = [count.nuevas && `+${count.nuevas} nueva${count.nuevas > 1 ? 's' : ''}`, count.modificadas && `${count.modificadas} modificada${count.modificadas > 1 ? 's' : ''}`, count.borradas && `${count.borradas} borrada${count.borradas > 1 ? 's' : ''}`, dr.text && `dibujos: ${dr.text}`].filter(Boolean).join(' · ');
   lastChange = { text: txt, at: Date.now() };
   paintAgent();
@@ -200,9 +206,12 @@ const paused = () => {
   return livePaused({ dialogs, focus, inLiveDialog: !!(el instanceof HTMLElement && el.closest('dialog[data-live="1"]')) });
 };
 const connectDialog = setupConnectDialog();
+const enLinea = setupEnLinea({ toast, refrescar: () => refreshProjects() });
+void enLinea.start();
 if (typeof EventSource !== 'undefined') {
   const events = new EventSource('/api/events');
   events.addEventListener('mcp-http', connectDialog.onServerEvent);
+  events.addEventListener('en-linea', enLinea.onServerEvent);
   events.onmessage = () => { void pullActivity(); if (!paused()) void pullExternal(); };
   // lo pendiente de un diálogo del proyecto se aplica en cuanto se cierra (también con la ventana oculta: ver dialogClose.ts)
   onAnyDialogClosed(() => { if (!paused()) void pullExternal(); });
@@ -262,6 +271,7 @@ const isHidden = (p: Part) => hiddenGroups.has(p.group ?? '') || hiddenLayers.ha
 // --- interacción con el visor -----------------------------------------------
 
 viewer.onPick = (id) => {
+  if (look.isOpen()) return look.tap(id);
   const part = project.parts.find((p) => p.id === id);
   if (!part) return;
   // Primer clic elige el mueble; un segundo clic en el mismo mueble elige la pieza.
@@ -282,6 +292,26 @@ viewer.onInfo = (text) => {
   el.style.display = text ? 'block' : 'none';
   if (text) el.textContent = text;
 };
+
+/** Abrir cajones y puertas, ver por dentro, despiece y un solo mueble: solo cambia lo que se dibuja, nunca el proyecto. */
+const look = setupLook({
+  viewer, el: $('lookPanel'), parts: () => project.parts.filter((p) => !isHidden(p)), repaint: () => render(),
+  frame: (dir) => { const s = viewer.viewSize(), f = viewer.framing(dir ?? [0.7, 0.5, 1], s.w / s.h); viewer.setCamera(f.position, f.target); },
+  onToggle: (v) => { $('lookBtn').classList.toggle('on', v); $('lookBtn').setAttribute('aria-expanded', String(v)); },
+});
+
+const design = setupDesign({
+  project: () => project, commit, toast,
+  onOpen: () => { look.show(false); if ($('floors').classList.contains('on')) fin.toggle(); },
+  pick: (f) => {
+    const p = project.parts.find((x) => x.id === f.parts[0]);
+    if (!p) return;
+    const group = p.group ?? groupOf(p);
+    hiddenGroups.delete(group); hiddenLayers.delete(layerOf(project, p)); // lo señalado tiene que verse
+    selGroup = group; selPart = p.id;
+    render();
+  },
+});
 
 // --- panel lateral ----------------------------------------------------------
 
@@ -316,6 +346,8 @@ const select = (key: string, options: [string | number, string][], value: string
 
 const allLayers = () => [...new Set(project.parts.map((p) => layerOf(project, p)))];
 
+let specOpen = false; // el desplegable de la ficha sigue abierto al volver a pintarla
+$('inspector').addEventListener('toggle', (e) => { if ((e.target as HTMLElement).tagName === 'DETAILS') specOpen = (e.target as HTMLDetailsElement).open; }, true);
 function specFields(spec: CabinetSpec): string {
   const corner = spec.kind === 'corner';
   return `<h4>Medidas del mueble (se regenera)</h4><div class="grid">
@@ -324,6 +356,7 @@ function specFields(spec: CabinetSpec): string {
     ${field('Repisas', 'shelves', spec.shelves ?? 0, 'number', false, 'data-c')}${corner ? '' : field('Cajones', 'drawers', spec.drawers ?? 0, 'number', false, 'data-c')}
     ${field('Puertas (0=auto)', 'doors', spec.doors ?? 0, 'number', false, 'data-c')}
     ${spec.backMaterial ? select('rebateBack', [[0, 'Fondo entre laterales'], [1, 'Fondo embutido (rebaje)']], spec.rebateBack ? 1 : 0, 'Fondo', 'data-c') : ''}</div>
+    <details ${specOpen ? 'open' : ''}><summary>Base, holguras y herrajes</summary>${design.specFields(spec)}</details>
     <div class="row"><button data-act="regen">Aplicar medidas</button></div>
     <div class="note">Al aplicar se vuelven a generar las piezas del mueble y se pierden las ediciones manuales que les hayas hecho.</div>`;
 }
@@ -450,6 +483,7 @@ $('inspector').addEventListener('click', async (e) => {
     if (!confirm(`¿Eliminar "${selGroup}" y sus ${selectedGroupParts().length} piezas? (Se puede deshacer con Ctrl+Z)`)) return;
     commit(() => { project.parts = project.parts.filter((p) => p.group !== selGroup); if (project.cabinets) delete project.cabinets[selGroup!]; selGroup = null; });
   } else if (act === 'dup' && selGroup) duplicateGroup();
+  else if (act === 'fittings') design.library();
   else if (act === 'edges' && selGroup) commit(() => { applyAutoEdges(project, selGroup!); });
   else if (act === 'regen' && selGroup) {
     const get = (k: string) => $('inspector').querySelector<HTMLInputElement | HTMLSelectElement>(`[data-c="${k}"]`)?.value;
@@ -459,7 +493,7 @@ $('inspector').addEventListener('click', async (e) => {
     if (rb !== undefined) patch.rebateBack = rb === '1';
     checkpoint();
     try {
-      rebuildCabinet(project, selGroup, patch);
+      rebuildCabinet(project, selGroup, design.readSpec($('inspector'), project.cabinets![selGroup], patch));
       selPart = null;
       await save();
     } catch (err) {
@@ -612,7 +646,7 @@ function renderBudget(result: NestingResult) {
   // El precio de una medida con precio propio (o de un retazo) se edita en Cortes > Planchas y retazos.
   const matRows = sheetGroups(project, result).map((g) => `<tr><td>${esc(g.label)}</td><td class="num">${g.qty}</td><td class="num">${g.stock?.offcut || g.stock?.price !== undefined ? money(g.price) : `<input class="sm" type="number" min="0" data-mprice="${g.material}" value="${g.price}" />`}</td><td class="num">${money(g.qty * g.price)}</td></tr>`).join('');
   const meters = Math.round(project.parts.reduce((s, p) => s + edgeMeters(p), 0) * 100) / 100;
-  const hwRows = (project.hardware ?? []).map((h) => `<tr><td>${esc(h.name)} ${h.rule ? '<span class="tag">auto</span>' : ''}</td>
+  const hwRows = (project.hardware ?? []).map((h) => `<tr><td>${esc(h.name)} ${h.rule || h.model ? '<span class="tag">auto</span>' : ''}</td>
     <td class="num"><input class="sm" type="number" min="0" data-hq="${h.id}" value="${h.qty}" /></td>
     <td class="num"><input class="sm" type="number" min="0" data-hp="${h.id}" value="${h.price}" /></td>
     <td class="num">${money(h.qty * h.price)}</td><td>${h.rule ? '' : `<button data-hdel="${h.id}" class="danger">✕</button>`}</td></tr>`).join('');
@@ -627,11 +661,12 @@ function renderBudget(result: NestingResult) {
     <table><tr><th>Concepto</th><th class="num">Metros</th><th class="num">Precio por metro</th><th class="num">Subtotal</th></tr>
       <tr><td>Tapacanto</td><td class="num">${meters}</td><td class="num"><input class="sm" type="number" min="0" data-eprice value="${project.edgePrice ?? 0}" /></td><td class="num">${money(meters * (project.edgePrice ?? 0))}</td></tr></table>
     <h2>Herrajes</h2>
-    <div class="bar noprint"><button id="hwAuto">Calcular herrajes del diseño</button><button id="hwAdd">+ Agregar herraje</button></div>
+    <div class="bar noprint"><button id="hwAuto">Calcular herrajes del diseño</button><button id="hwAdd">+ Agregar herraje</button><button id="hwLib">Correderas y bisagras…</button></div>
     <table><tr><th>Herraje</th><th class="num">Cantidad</th><th class="num">Precio unitario</th><th class="num">Subtotal</th><th></th></tr>${hwRows}</table>
-    <p class="note">Las bisagras (2 a 4 por puerta según su altura), manijas, soportes de repisa y correderas se calculan solos; las cantidades se pueden corregir a mano.</p>`;
+    <p class="note">Las bisagras (2 a 4 por puerta según su altura), manijas, soportes de repisa y correderas se calculan solos, con el modelo elegido en «Correderas y bisagras»; las cantidades se pueden corregir a mano.</p>`;
   $('print2').onclick = exportPdf;
   $('hwAuto').onclick = () => commit(() => { applyAutoHardware(project); });
+  $('hwLib').onclick = () => design.library();
   $('hwAdd').onclick = async () => {
     const name = await askName('Nombre del herraje', '');
     if (name) commit(() => { project.hardware!.push({ id: `h${Date.now()}`, name, price: 0, qty: 1 }); });
@@ -697,10 +732,13 @@ function render() {
   const warns = openingConflicts(project);
   $('warn').style.display = warns.length ? 'block' : 'none';
   $('warn').innerHTML = warns.map((w) => `⚠ ${esc(w)}`).join('<br>');
-  viewer.update(project, { selected: selectedIds(), isHidden, showRoom, showPlan, showRoof, showWalls, showIds, showFloors, catalog });
+  const pointed = look.piece();
+  viewer.update(project, { selected: pointed ? new Set([pointed]) : selectedIds(), isHidden, showRoom, showPlan, showRoof, showWalls, showIds, showFloors, catalog });
   fin.refresh();
   drawings.refresh();
   fin.setVisible(tab === 'd3');
+  look.refresh();
+  design.refresh();
   if (tab !== 'd3') renderTab();
   scheduleShot();
 }
@@ -729,8 +767,18 @@ input('pname').onchange = () => commit(() => { project.name = input('pname').val
 
 $('measure').onclick = () => {
   const on = !viewer.measuring;
+  if (on) look.show(false); // se mide con los muebles armados: con piezas corridas las distancias serían falsas
   viewer.setMeasuring(on);
   $('measure').classList.toggle('on', on);
+};
+$('lookBtn').onclick = () => {
+  if (look.isOpen()) return look.show(false);
+  design.show(false);
+  if (viewer.measuring) $('measure').click();
+  if ($('floors').classList.contains('on')) fin.toggle();
+  const group = selGroup;
+  selGroup = null; selPart = null; // se toca para abrir, no para editar
+  look.show(true, group);
 };
 // Copiar la última medida (distancia y ΔX/ΔY/ΔZ) al portapapeles.
 let lastMeasure: string | null = null;
@@ -783,7 +831,7 @@ const fin = setupFinishes({
   },
 });
 fin.onToggle((v) => $('floors').classList.toggle('on', v));
-$('floors').onclick = () => fin.toggle();
+$('floors').onclick = () => { look.show(false); design.show(false); fin.toggle(); };
 const GRID_KEY = 'mueblecad.cuadricula';
 let gridOn = true;
 try { gridOn = localStorage.getItem(GRID_KEY) !== 'off'; } catch { /* sin almacenamiento */ }
@@ -839,6 +887,8 @@ window.addEventListener('keydown', (e) => {
   else if (mod && !typing && e.key.toLowerCase() === 'd' && selGroup) { e.preventDefault(); duplicateGroup(); }
   else if (e.key === 'Escape') {
     if (viewer.measuring) $('measure').click();
+    else if (design.isOpen()) { design.show(false); $('checkBtn').focus(); }
+    else if (look.isOpen()) { look.show(false); $('lookBtn').focus(); }
     else { selGroup = null; selPart = null; render(); }
   } else if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && (selPart || selGroup)) {
     commit(() => {
@@ -907,6 +957,7 @@ function fillPreset() {
 }
 
 $('fPreset').onchange = fillPreset;
+$('fBase').onchange = () => { input('fBaseH').disabled = !$<HTMLSelectElement>('fBase').value; };
 $('addCabinet').onclick = async () => {
   templates = await fetchTemplates();
   const cut = project.materials.filter((m) => !m.purchased);
@@ -930,11 +981,13 @@ $('cabForm').addEventListener('submit', (e) => {
     const cut = project.materials.filter((m) => !m.purchased);
     const body = $<HTMLSelectElement>('fMat').value;
     const drawers = Math.max(0, Math.round(num(input('fDrawers').value)));
+    const base = $<HTMLSelectElement>('fBase').value as CabinetBase['kind'] | '', baseH = base ? Math.max(20, num(input('fBaseH').value)) : 0;
     try {
       addCabinet(project, {
-        name, x, y: num(input('fY').value),
+        // el alto pedido es el de la caja: la base se suma por debajo, desde el piso
+        name, x, y: Math.max(0, num(input('fY').value) - baseH), ...(base ? { base: { kind: base, height: baseH } } : {}),
         kind: PRESETS[key as keyof typeof PRESETS].corner ? 'corner' : 'box',
-        width: num(input('fW').value), height: num(input('fH').value), depth: num(input('fD').value), wingB: num(input('fWingB').value),
+        width: num(input('fW').value), height: num(input('fH').value) + baseH, depth: num(input('fD').value), wingB: num(input('fWingB').value),
         shelves: Math.max(0, Math.round(num(input('fShelves').value))), drawers, doors: Math.max(0, Math.round(num(input('fDoorN').value))),
         material: body,
         backMaterial: input('fBack').checked ? cut.find((m) => m.thickness <= 6)?.id : undefined,
@@ -1032,6 +1085,7 @@ async function refreshProjects() {
   $('plist').innerHTML = r.projects.map((p) => `<div class="it ${p.name === r.current ? 'cur' : ''}"><b>${esc(p.name)}</b>
     <span class="muted">${new Date(p.mtime).toLocaleDateString('es')}</span>
     ${p.name === r.current ? '<span class="tag">abierto</span>' : `<button data-open="${esc(p.name)}">Abrir</button><button class="danger" data-delp="${esc(p.name)}">✕</button>`}</div>`).join('') || '<div class="it muted">Aún no hay proyectos guardados.</div>';
+  await enLinea.show();
 }
 
 async function switchProject(next: Project) {
@@ -1044,7 +1098,7 @@ void pullActivity();
   await refreshProjects();
 }
 
-$('projects').onclick = async () => { await refreshProjects(); $<HTMLDialogElement>('dlgProjects').showModal(); };
+$('projects').onclick = async () => { $<HTMLDialogElement>('dlgProjects').showModal(); await refreshProjects(); };
 $('pClose').onclick = () => $<HTMLDialogElement>('dlgProjects').close();
 $('plist').addEventListener('click', async (e) => {
   const t = e.target as HTMLElement;
@@ -1210,6 +1264,8 @@ setupExportModel($('exportModel'), { project: () => project, selected: () => sel
 // Exportar vista (3D / dibujo 2D / planos y lámina como PNG, JPG, SVG o PDF) y vistas guardadas: exportDialog.ts
 const exporter = setupExport({ viewer, drawings, project: () => project, isHidden, hiddenLayers, tab: () => tab, setTab: (t) => setTab(t), commit, render, toast });
 $('exportView').onclick = () => exporter.open();
+setupPhoto({ viewer, name: () => project.name, after: $('shot') }); // imagen realista: photoDialog.ts
+setupUpdates({ settled: async () => { while (saving) await new Promise((r) => setTimeout(r, 50)); } }); // actualizaciones del programa: updatesUi.ts
 // Ajustes de corte, planchas y retazos, pérdidas y tapacanto/veta por pieza: cutSettingsUi.ts
 const cutUi = setupCutSettings({ root: $('cuts'), inspector: $('inspector'), project: () => project, selectedPart: () => project.parts.find((p) => p.id === selPart), commit, render, toast, askName });
 const cutExporter = setupCutExport({ project: () => project, commit, toast, askName }); // cutExportUi.ts

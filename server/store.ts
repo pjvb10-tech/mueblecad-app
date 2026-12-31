@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { validateProjectCut } from '../src/core/cutSettings';
 import { defaultProject, type Project } from '../src/core/types';
+import candado from './candado.cjs';
 
 /** Por defecto `data/` del proyecto; con MUEBLECAD_DATA se apunta a la carpeta de la app de escritorio. */
 export const DATA_DIR = process.env.MUEBLECAD_DATA ?? path.resolve(import.meta.dirname, '..', 'data');
@@ -16,17 +17,7 @@ const stamp = (d = new Date()) => d.toISOString().replace(/[-:]/g, '').replace('
 const BACKUP_NAME = /^(project|sesion|catalogo)-\d{8}-\d{9}\.json$/;
 
 /** Escritura atómica: archivo temporal en la misma carpeta y renombrado (con reintentos si el archivo está momentáneamente abierto en Windows). */
-export function atomicWrite(file: string, data: string | Buffer): void {
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, data);
-  for (let i = 0; ; i++) {
-    try { fs.renameSync(tmp, file); return; } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if (i >= 8 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) { try { fs.unlinkSync(tmp); } catch { /* ya no existe */ } throw e; }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (i + 1));
-    }
-  }
-}
+export const atomicWrite: (file: string, data: string | Buffer) => void = candado.escribirSeguro;
 
 export const KEEP_ACTIVITY = 40;
 export interface ActivityEntry { t: number; tool: string; mode: string; ok: boolean; message: string }
@@ -91,13 +82,15 @@ export function createStore(dataDir: string) {
 
   /** Guarda el proyecto (copia de respaldo + escritura atómica). Si `expectedRev` no coincide con el archivo, lanza ConflictError sin escribir. */
   function writeProject(project: Project, expectedRev?: number): number {
-    fs.mkdirSync(dataDir, { recursive: true });
-    if (expectedRev !== undefined && fs.existsSync(projectFile) && fs.statSync(projectFile).mtimeMs !== expectedRev) {
-      throw new ConflictError('El proyecto cambió mientras se editaba (otra sesión o la app).');
-    }
-    backup(projectFile, 'project');
-    atomicWrite(projectFile, JSON.stringify(project, null, 2));
-    return fs.statSync(projectFile).mtimeMs;
+    // entre comprobar la versión y guardar no puede escribir nadie más (la app o la sincronización, que son otro proceso)
+    return candado.conCandado(dataDir, () => {
+      if (expectedRev !== undefined && fs.existsSync(projectFile) && fs.statSync(projectFile).mtimeMs !== expectedRev) {
+        throw new ConflictError('El proyecto cambió mientras se editaba (otra sesión o la app).');
+      }
+      backup(projectFile, 'project');
+      atomicWrite(projectFile, JSON.stringify(project, null, 2));
+      return fs.statSync(projectFile).mtimeMs;
+    });
   }
 
   /**
@@ -131,8 +124,11 @@ export function createStore(dataDir: string) {
     JSON.parse(data); // debe ser JSON válido antes de pisar nada
     const project = JSON.parse(data) as Project;
     if (!Array.isArray(project.parts) || !Array.isArray(project.materials)) throw new Error(`La copia ${name} no parece un proyecto.`);
-    const saved = fs.existsSync(projectFile) ? (backup(projectFile, 'project', true) ?? 'sin copia') : 'no había proyecto';
-    atomicWrite(projectFile, data);
+    const saved = candado.conCandado(dataDir, () => {
+      const copy = fs.existsSync(projectFile) ? (backup(projectFile, 'project', true) ?? 'sin copia') : 'no había proyecto';
+      atomicWrite(projectFile, data);
+      return copy;
+    });
     return `Restaurada ${name}. Estado anterior guardado como: ${saved}.`;
   }
 

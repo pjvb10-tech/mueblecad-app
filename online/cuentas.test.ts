@@ -38,7 +38,7 @@ test('registro por lista: vacía no crea nadie; quien ya tiene cuenta sigue entr
   con({ correos: [] });
   const n = nav();
   await n.google(g, ANA);
-  assert.match(n.aviso, /registro está cerrado/);
+  assert.match(n.aviso, /solicitud de acceso se envió/);
   assert.equal(await usuarios(), 0);
   con();
   await n.google(g, ANA);

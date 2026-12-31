@@ -61,6 +61,7 @@ export const claveIp = (que: string, ip: string) => `${que}:${resumen(ip).slice(
 export async function limpiar(q: Consulta) {
   await q('delete from sesiones where caduca < now()', []);
   await q('delete from google_flujos where caduca < now()', []);
+  await q('delete from solicitudes where caduca < now()', []);
   await q("delete from intentos where desde < now() - interval '2 days'", []);
   await q("delete from oauth_codigos where caduca < now() - interval '1 day'", []);
   await q('delete from oauth_tokens where caduca < now()', []);

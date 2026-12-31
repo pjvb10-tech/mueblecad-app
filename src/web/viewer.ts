@@ -4,6 +4,8 @@ import type { FloorPlan, Part, PlanOpening, PlanPanel, Project, Room, RoomOpenin
 import { outline, panelAxes } from '../core/shapes';
 import { openingIds, wallAt, wallRuns } from '../core/ids';
 import { isShaped } from '../core/nesting';
+import { groupOf } from '../core/furniture';
+import { explodeShifts, findOpenables, frontIds, partway, type Openable } from '../core/look';
 import { isRotated, partCenter, rotationMatrix, solidSpec } from '../core/solids';
 import { buildMeshGeometry, buildSolidGeometry } from './solidGeometry';
 import { effectiveFinishes, patternPeriod, roomFloorGeometry, roomWallGeometry } from '../core/finish';
@@ -33,10 +35,32 @@ export interface ViewState {
 }
 
 /** Resaltado temporal de una pieza que cambió (nueva, modificada o borrada): caja translúcida con aristas que pulsa y se desvanece. */
-export interface FlashItem { min: Vec3; max: Vec3; kind: 'new' | 'edit' | 'del' }
+export interface FlashItem { min: Vec3; max: Vec3; kind: 'new' | 'edit' | 'del'; /** piezas que resalta: con una vista de mueble activa, el resaltado va donde se ven */ ids?: string[] }
 const FLASH_COLORS = { new: 0x16a34a, edit: 0xf59e0b, del: 0xdc2626 };
 
+/** Vista de los muebles (abrir, por dentro, despiece, uno solo). Es solo presentación: nunca cambia el proyecto. */
+export interface Look {
+  /** Cajones y puertas abiertos: clave de Openable → cuánto (0 a 1). */
+  open: Map<string, number>;
+  /** Frentes y puertas translúcidos; al tocar se llega a lo de adentro. */
+  inside: boolean;
+  /** Despiece, de 0 (armado) a 1. */
+  explode: number;
+  /** Solo este mueble. */
+  only: string | null;
+}
+
 interface Label { pos: THREE.Vector3; text: string; follow: boolean; el: HTMLElement }
+
+/** Lo que necesita la imagen realista: ver `photoStage`. */
+export interface PhotoStage {
+  parts: { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial; matrix: THREE.Matrix4; faded: boolean; glass: boolean }[];
+  around: { geometry: THREE.BufferGeometry; material: THREE.Material; matrix: THREE.Matrix4; kind: 'room' | 'finish' | 'plan'; opening?: string }[];
+  box: THREE.Box3;
+  camera: { position: Vec3; target: Vec3; fov: number };
+  /** El plano trae los muros reales: los rellenos de las elevaciones sobran. */
+  houseWalls: boolean;
+}
 
 /** Opciones del visor; sin ellas se comporta como en la aplicación de escritorio. Las usa el visor en línea (online/web). */
 export interface ViewerOptions {
@@ -101,9 +125,22 @@ export class Viewer {
   private gridOn = true;
   private walls: { back: THREE.Object3D; left: THREE.Object3D; right: THREE.Object3D; front?: THREE.Object3D; width: number; depth: number } | null = null;
 
+  /** Panel de vistas abierto: tocar abre o consulta piezas, no las arrastra. */
+  looking = false;
+  private look: Look = { open: new Map(), inside: false, explode: 0, only: null };
+  private openablesCache: Openable[] | null = null;
+
+  /** Detiene el dibujo continuo mientras otra cosa ocupa la GPU (imagen realista). */
+  hold = false;
+  /** En solo lectura, permite arrastrar lo seleccionado (edición en la página). En lo demás, arrastrar sigue girando la cámara. */
+  movable = false;
+
   realistic = true;
   measuring = false;
-  onPick: (id: string) => void = () => {};
+  /** `at`: punto tocado dentro de la pieza, de 0 a 1 en cada eje de su caja sin girar. */
+  onPick: (id: string, at: Vec3) => void = () => {};
+  /** Se recolocaron las etiquetas: quien dibuja marcas propias sobre el visor las mueve aquí. */
+  onPlaced: () => void = () => {};
   onDragEnd: (delta: Vec3) => void = () => {};
   /** Texto de estado (distancia medida, imán...) o null para borrarlo. */
   onInfo: (text: string | null) => void = () => {};
@@ -149,6 +186,7 @@ export class Viewer {
     canvas.addEventListener('pointerdown', (e) => this.pointerDown(e));
     window.addEventListener('pointermove', (e) => this.pointerMove(e));
     window.addEventListener('pointerup', (e) => this.pointerUp(e));
+    window.addEventListener('pointercancel', () => this.cancelDrag());
     if (opts.readOnly) {
       this.renderer.shadowMap.autoUpdate = false; // la escena no se mueve: las sombras se calculan al cambiar el contenido
       this.controls.maxPolarAngle = Math.PI / 2 - 0.02;
@@ -159,6 +197,7 @@ export class Viewer {
       return;
     }
     this.renderer.setAnimationLoop(() => {
+      if (this.hold) return;
       this.controls.update();
       this.tickFlashes();
       this.hideNearWalls();
@@ -204,6 +243,7 @@ export class Viewer {
   flash(items: FlashItem[], ms = 6000, still = false) {
     this.tickFlashes(); // con la ventana oculta no hay fotogramas que retiren los anteriores: que no se acumulen
     const now = performance.now();
+    if (this.lookActive) items = items.flatMap((it) => this.whereSeen(it));
     for (const it of items) {
       const size = new THREE.Vector3(...it.max).sub(new THREE.Vector3(...it.min)).max(new THREE.Vector3(6, 6, 6)).addScalar(14);
       const geo = new THREE.BoxGeometry(size.x, size.y, size.z);
@@ -241,6 +281,109 @@ export class Viewer {
     });
   }
 
+  // --- vistas del mueble ---------------------------------------------------
+
+  private partMeshes() { return [...this.group.children, ...this.selGroup.children].filter((o): o is THREE.Mesh => o instanceof THREE.Mesh); }
+
+  get lookActive() { const l = this.look; return l.open.size > 0 || l.inside || l.explode > 0 || l.only !== null; }
+  getLook(): Readonly<Look> { return this.look; }
+  /** Cambia la vista de los muebles. No vuelve a construir la escena ni pide datos: solo recoloca lo que ya está dibujado. */
+  setLook(patch: Partial<Look>) {
+    const before = this.lookActive;
+    this.look = { ...this.look, ...patch };
+    if (!this.lastProject || (!before && !this.lookActive)) return;
+    this.applyLook();
+    this.renderer.shadowMap.needsUpdate = true;
+    this.invalidate();
+  }
+  /** Cajones y puertas que se pueden abrir en el proyecto que se está viendo. */
+  openables(): Openable[] { return (this.openablesCache ??= findOpenables(this.lastProject?.parts ?? [])); }
+  /** Caja de lo que se ve, con las piezas donde están dibujadas. */
+  bounds(): { min: Vec3; max: Vec3 } | null { return this.box.isEmpty() ? null : { min: this.box.min.toArray() as Vec3, max: this.box.max.toArray() as Vec3 }; }
+
+  private applyLook() {
+    const parts = this.lastProject!.parts, l = this.look, group = new Map(parts.map((p) => [p.id, groupOf(p)]));
+    const only = l.only !== null && [...group.values()].includes(l.only) ? l.only : null; // si el mueble ya no existe, se ven todos
+    const poses = new Map<string, { o: Openable; f: number }>();
+    if (l.open.size) for (const o of this.openables()) { const f = l.open.get(o.key); if (f) for (const id of o.ids) poses.set(id, { o, f }); }
+    const shifts = explodeShifts(only === null ? parts : parts.filter((p) => group.get(p.id) === only), l.explode, !this.lastProject!.plan);
+    const fronts = l.inside ? frontIds(parts, this.openables()) : new Set<string>();
+    this.box.makeEmpty();
+    this.selBox.makeEmpty();
+    const places = new Set<string>(); // cotas de la selección: solo si todas sus piezas se ven juntas y sin girar, para no mostrar una medida falsa
+    for (const mesh of this.partMeshes()) {
+      const id = mesh.userData.id as string, pose = poses.get(id), shift = shifts.get(id);
+      if (!mesh.userData.base) { if (mesh.matrixAutoUpdate) mesh.updateMatrix(); mesh.matrixAutoUpdate = false; mesh.userData.base = mesh.matrix.clone(); }
+      mesh.matrix.copy(mesh.userData.base);
+      if (pose) {
+        const p = partway(pose.o.pose, pose.f), [x, z] = p.pivot;
+        mesh.matrix.premultiply(new THREE.Matrix4().makeTranslation(-x, 0, -z)).premultiply(new THREE.Matrix4().makeRotationY(p.angle)).premultiply(new THREE.Matrix4().makeTranslation(x + p.shift[0], p.shift[1], z + p.shift[2]));
+      }
+      if (shift) mesh.matrix.premultiply(new THREE.Matrix4().makeTranslation(...shift));
+      mesh.visible = only === null || group.get(id) === only;
+      this.fade(mesh, fronts.has(id));
+      mesh.updateMatrixWorld(true);
+      if (!mesh.visible) continue;
+      const b = new THREE.Box3().setFromObject(mesh);
+      this.box.union(b);
+      if (this.selectedIds.has(id)) { this.selBox.union(b); places.add(pose?.o.pose.angle ? `${id} girada` : JSON.stringify([pose && partway(pose.o.pose, pose.f).shift, shift])); if (pose?.o.pose.angle) places.add('girada'); }
+    }
+    if (places.size > 1) this.selBox.makeEmpty();
+    this.updateDims();
+  }
+  /** Hace algo con los muebles armados y cerrados (láminas, captura para el agente) y deja la vista como estaba. */
+  assembled<T>(f: () => T): T {
+    if (!this.lookActive || !this.lastProject) return f();
+    const look = this.look;
+    this.look = { open: new Map(), inside: false, explode: 0, only: null };
+    try { this.applyLook(); this.renderer.shadowMap.needsUpdate = true; return f(); } finally { this.look = look; this.applyLook(); this.renderer.shadowMap.needsUpdate = true; this.invalidate(); }
+  }
+  private fade(mesh: THREE.Mesh, on: boolean) {
+    if (!!mesh.userData.faded === on) return;
+    mesh.userData.faded = on;
+    const edges = mesh.children.filter((c): c is THREE.LineSegments => c instanceof THREE.LineSegments);
+    for (const [m, low] of [[mesh.material, 0.1], ...edges.map((e) => [e.material, 0.35])] as [THREE.Material, number][]) {
+      m.userData.solid ??= { opacity: m.opacity, transparent: m.transparent, depthWrite: m.depthWrite };
+      Object.assign(m, on ? { opacity: low, transparent: true, depthWrite: false } : m.userData.solid);
+      m.needsUpdate = true;
+    }
+    mesh.castShadow = !on && mesh.receiveShadow;
+  }
+  /** Lleva un resaltado a donde se ven sus piezas; lo que quedó oculto no se señala. */
+  private whereSeen(it: FlashItem): FlashItem[] {
+    if (!it.ids) return [it];
+    if (it.kind === 'del') return this.look.only === null && !this.look.explode ? [it] : [];
+    const ids = new Set(it.ids), b = new THREE.Box3();
+    for (const m of this.partMeshes()) if (m.visible && ids.has(m.userData.id)) b.union(new THREE.Box3().setFromObject(m));
+    return b.isEmpty() ? [] : [{ ...it, min: b.min.toArray() as Vec3, max: b.max.toArray() as Vec3 }];
+  }
+
+  // --- marcas ----------------------------------------------------------------
+
+  private localBox(m: THREE.Mesh): THREE.Box3 { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); return m.geometry.boundingBox!; }
+  private pointWithin(m: THREE.Mesh, world: THREE.Vector3): Vec3 {
+    const b = this.localBox(m), s = b.getSize(new THREE.Vector3()), p = m.worldToLocal(world.clone()).sub(b.min);
+    return (['x', 'y', 'z'] as const).map((k) => (s[k] > 0 ? Math.min(1, Math.max(0, p[k] / s[k])) : 0.5)) as Vec3;
+  }
+  /** Dónde se ve en pantalla (px) un punto de una pieza, con su cajón abierto o el despiece puesto; null si no se está viendo. */
+  screenOf(id: string, at: Vec3): [number, number] | null {
+    const m = this.partMeshes().find((x) => x.userData.id === id);
+    if (!m?.visible) return null;
+    m.updateWorldMatrix(true, false);
+    const b = this.localBox(m), p = b.min.clone().add(b.getSize(new THREE.Vector3()).multiply(new THREE.Vector3(...at)));
+    this.camera.updateMatrixWorld();
+    m.localToWorld(p).project(this.camera);
+    if (p.z >= 1 || p.z <= -1 || Math.abs(p.x) > 1 || Math.abs(p.y) > 1) return null;
+    return [(p.x * 0.5 + 0.5) * this.canvas.clientWidth, (-p.y * 0.5 + 0.5) * this.canvas.clientHeight];
+  }
+  /** Señala una pieza por un momento, donde esté dibujada. */
+  flashPart(id: string, ms: number, still: boolean) {
+    const m = this.partMeshes().find((x) => x.userData.id === id);
+    if (!m) return;
+    const b = new THREE.Box3().setFromObject(m);
+    this.flash([{ min: b.min.toArray() as Vec3, max: b.max.toArray() as Vec3, ids: [id], kind: 'edit' }], ms, still);
+  }
+
   // --- interacción -------------------------------------------------------
 
   private setRay(e: PointerEvent) {
@@ -251,13 +394,14 @@ export class Viewer {
 
   private pick(e: PointerEvent) {
     this.setRay(e);
-    const meshes = [...this.group.children, ...this.selGroup.children].filter((o): o is THREE.Mesh => o instanceof THREE.Mesh);
+    const meshes = this.partMeshes().filter((o) => o.visible && !o.userData.faded);
     return this.raycaster.intersectObjects(meshes, false)[0];
   }
 
   private pointerDown(e: PointerEvent) {
+    if (this.drag && this.opts.readOnly) { this.cancelDrag(); return; } // un segundo dedo: era un pellizco, no un arrastre
     this.down = [e.clientX, e.clientY];
-    if (e.button !== 0 || this.measuring || this.opts.readOnly) return;
+    if (e.button !== 0 || this.measuring || (this.opts.readOnly && !this.movable) || this.looking || this.lookActive) return; // con una vista activa las piezas no están donde se dibujan: no se arrastran
     const hit = this.pick(e);
     if (!hit || !this.selectedIds.has(hit.object.userData.id)) return;
     const mode = e.shiftKey ? 'y' : 'xz';
@@ -272,10 +416,21 @@ export class Viewer {
     this.controls.enabled = false;
   }
 
+  /** Suelta el arrastre y devuelve lo seleccionado a su lugar. */
+  private cancelDrag() {
+    if (!this.drag) return;
+    this.drag = null;
+    this.controls.enabled = true;
+    this.selGroup.position.set(0, 0, 0);
+    this.dimGroup.position.set(0, 0, 0);
+    this.onInfo(null);
+    this.invalidate();
+  }
+
   private pointerMove(e: PointerEvent) {
     const d = this.drag;
     if (!d) return;
-    if (!d.moved && Math.hypot(e.clientX - this.down[0], e.clientY - this.down[1]) < 4) return;
+    if (!d.moved && Math.hypot(e.clientX - this.down[0], e.clientY - this.down[1]) < (this.opts.readOnly && e.pointerType === 'touch' ? 10 : 4)) return;
     d.moved = true;
     this.setRay(e);
     const p = new THREE.Vector3();
@@ -299,6 +454,8 @@ export class Viewer {
     d.delta = delta;
     this.selGroup.position.set(...delta);
     this.dimGroup.position.set(...delta);
+    this.renderer.shadowMap.needsUpdate = true;
+    this.invalidate();
     this.onInfo(`${snapped ? 'Imán · ' : ''}Mover: ${delta.map((v) => fmtMm(v)).join(', ')} mm`);
   }
 
@@ -318,7 +475,7 @@ export class Viewer {
     if (Math.hypot(e.clientX - this.down[0], e.clientY - this.down[1]) > (this.opts.readOnly && e.pointerType === 'touch' ? 10 : 4)) return; // fue un arrastre de cámara
     const hit = this.pick(e);
     if (this.measuring) return this.measureClick(hit);
-    if (hit) this.onPick(hit.object.userData.id);
+    if (hit) this.onPick(hit.object.userData.id, this.pointWithin(hit.object as THREE.Mesh, hit.point));
   }
 
   // --- medir -------------------------------------------------------------
@@ -436,6 +593,7 @@ export class Viewer {
       l.el.style.display = visible ? 'block' : 'none';
       l.el.style.transform = `translate(${(p.x * 0.5 + 0.5) * w}px, ${(-p.y * 0.5 + 0.5) * h}px) translate(-50%, -50%)`;
     }
+    this.onPlaced();
   }
 
   /** Cotas de ancho, alto y fondo alrededor de la selección. */
@@ -646,6 +804,7 @@ export class Viewer {
   update(project: Project, state: ViewState) {
     this.lastProject = project;
     this.lastState = state;
+    this.openablesCache = null; // el escritorio cambia el proyecto en su lugar: se vuelve a leer siempre
     this.disposeChildren(this.group);
     this.disposeChildren(this.selGroup);
     this.selGroup.position.set(0, 0, 0);
@@ -679,9 +838,11 @@ export class Viewer {
       this.targets[2].push(0, r.depth);
     }
     this.targets[1].push(0);
+    const looking = this.lookActive;
+    if (looking) this.applyLook();
     // sin muebles todavía, encuadra el espacio importado
     if (this.box.isEmpty() && project.room) this.box.set(new THREE.Vector3(0, 0, 0), new THREE.Vector3(project.room.width, project.room.height, project.room.depth));
-    this.updateDims();
+    if (!looking) this.updateDims();
     this.pruneTextures(project);
     // en solo lectura encuadra quien usa el visor: un proyecto que recibe su primera pieza no debe mover la cámara por su cuenta
     if (!this.fitted && !this.opts.readOnly && !this.box.isEmpty()) {
@@ -833,6 +994,7 @@ export class Viewer {
     const f = this.openingFrame(plan, o), st = this.openingStyle(o);
     // 1 mm menos por lado para no pelear (z-fighting) con las caras del hueco
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(f.len - 1, o.h - 1, f.T - 1), new THREE.MeshStandardMaterial({ color: st.sheet, transparent: true, opacity: st.opacity, depthWrite: false }));
+    mesh.userData.opening = o.unknown ? 'unknown' : o.kind;
     if (!f.hz) mesh.rotation.y = Math.PI / 2;
     mesh.position.set(f.hz ? f.mid : f.c, o.y + o.h / 2, f.hz ? f.c : f.mid);
     return mesh;
@@ -1079,6 +1241,7 @@ export class Viewer {
       const mat = new THREE.MeshStandardMaterial(o.kind === 'door' ? { color: '#a16207', transparent: true, opacity: 0.55 } : { color: '#9fd3f0', transparent: true, opacity: 0.3 });
       const side = o.wall === 'left' || o.wall === 'right';
       const pane = new THREE.Mesh(new THREE.BoxGeometry(side ? 6 : len, h, side ? len : 6), mat);
+      pane.userData.opening = o.kind;
       pane.position.set(side ? (o.wall === 'left' ? -T / 2 : room.width + T / 2) : mid, cy, side ? mid : o.wall === 'back' ? -T / 2 : room.depth + T / 2);
       this.roomGroup.add(pane);
     }
@@ -1110,6 +1273,30 @@ export class Viewer {
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(this.canvas.parentElement!.clientWidth, this.canvas.parentElement!.clientHeight, false);
     return png;
+  }
+
+  /**
+   * Copia de lo que se ve para la imagen realista (photoScene.ts): las piezas donde están dibujadas (abiertas, separadas o solo un mueble), con su
+   * material verdadero aunque estén seleccionadas, y el entorno visible. Quien la pide suelta las geometrías y materiales de las piezas.
+   */
+  photoStage(): PhotoStage {
+    const project = this.lastProject, was = this.realistic, parts: PhotoStage['parts'] = [], around: PhotoStage['around'] = [];
+    const byId = new Map(project?.parts.map((p) => [p.id, p]));
+    this.scene.updateMatrixWorld(true);
+    this.realistic = true;
+    try {
+      if (project) for (const m of this.partMeshes()) {
+        const part = m.visible && byId.get(m.userData.id);
+        if (!part) continue;
+        const copy = this.buildMesh(part, project, false);
+        this.disposeChildren(copy); // las aristas son del dibujo técnico
+        parts.push({ geometry: copy.geometry, material: copy.material as THREE.MeshStandardMaterial, matrix: m.matrixWorld.clone(), faded: !!m.userData.faded, glass: part.material === 'vidrio' });
+      }
+    } finally { this.realistic = was; }
+    for (const [g, kind] of [[this.roomGroup, 'room'], [this.floorGroup, 'finish'], [this.planGroup, 'plan']] as const) {
+      g.traverseVisible((o) => { if (o instanceof THREE.Mesh) around.push({ geometry: o.geometry, material: o.material as THREE.Material, matrix: o.matrixWorld.clone(), kind, opening: o.userData.opening }); });
+    }
+    return { parts, around, box: this.box.clone(), camera: { ...this.getCamera(), fov: this.camera.fov }, houseWalls: !!project?.plan?.walls?.length };
   }
 
   // --- exportar vistas (src/web/exportView.ts) -----------------------------
@@ -1222,10 +1409,9 @@ export class Viewer {
     }
   }
 
-  /** PNG del estado actual del visor (sin las cotas, que son HTML). */
+  /** PNG del visor (sin las cotas, que son HTML), siempre con los muebles armados: es lo que consulta el agente. */
   capture(): string {
-    this.renderer.render(this.scene, this.camera);
-    return this.canvas.toDataURL('image/png');
+    return this.assembled(() => { this.renderer.render(this.scene, this.camera); return this.canvas.toDataURL('image/png'); });
   }
 }
 

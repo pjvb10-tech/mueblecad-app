@@ -208,6 +208,87 @@ export interface CabinetSpec {
   rodMaterial?: string;
   /** El frente mira hacia -Z (mueble pegado a un muro por su lado +Z); el fondo queda en el lado +Z. No se combina con rebateBack. */
   faceBack?: boolean;
+  /** Zócalo o patas bajo la caja. Con base, `height` es el alto TOTAL (caja + base); shelfAt y rods se siguen midiendo desde la base de la caja. */
+  base?: CabinetBase;
+  /** Holguras (mm) que se dejan entre la caja y los límites del mueble: width, height y depth son entonces las medidas del hueco. */
+  clearance?: CabinetClearance;
+  /** Corredera de sus cajones: id de la biblioteca; '' = medidas de siempre. Falta = la del proyecto. Ver docs/fabricacion.md. */
+  slide?: string;
+  /** Valores propios que reemplazan a los del modelo elegido. */
+  slideOptions?: SlideOptions;
+  /** Bisagra de sus puertas (igual que `slide`). */
+  hinge?: string;
+  hingeOptions?: HingeOptions;
+}
+
+export interface CabinetBase {
+  kind: 'zocalo' | 'patas';
+  /** Alto de la base (mm). */
+  height: number;
+  /** Cuánto se mete el frente del zócalo, o el borde de las patas, respecto del frente de la caja (mm). 50 por omisión. */
+  setback?: number;
+  /** Material del zócalo; por omisión, el de la caja. */
+  material?: string;
+  /** Tablero frontal. Por omisión sí con zócalo y no con patas. */
+  front?: boolean;
+  /** Tableros laterales del zócalo. 'ambos' por omisión; no se usan con patas. */
+  returns?: 'ambos' | 'izq' | 'der' | 'ninguno';
+  /** Tablero trasero del zócalo, que apoya la caja atrás. Sí por omisión; no se usa con patas. */
+  back?: boolean;
+  /** Diámetro de cada pata (mm). 50 por omisión. */
+  legSize?: number;
+  /** Material con que se dibujan las patas; no entran en las planchas. */
+  legMaterial?: string;
+}
+export interface CabinetClearance { left?: number; right?: number; top?: number; back?: number }
+
+/** Corredera de cajón. Holguras en mm. */
+export interface SlideModel {
+  id: string;
+  name: string;
+  type: 'lateral' | 'oculta' | 'otra';
+  /** Largos que se venden; vacía = cualquier largo. El largo de la caja del cajón es el de la corredera. */
+  lengths: number[];
+  /** Entre la caja del cajón y cada lateral. */
+  side: number;
+  /** Libre sobre y bajo la caja, dentro del alto que le toca a cada cajón. */
+  top: number;
+  bottom: number;
+  /** Libre detrás de la caja. */
+  rear: number;
+  /** Carga máxima (kg) según el fabricante. */
+  load?: number;
+  note?: string;
+}
+/** Bisagra de puerta sobrepuesta. Holguras en mm. */
+export interface HingeModel {
+  id: string;
+  name: string;
+  /** Cuánto tapa la puerta el canto del lateral. */
+  overlay: number;
+  /** Grados que abre. */
+  angle: number;
+  /** Entre dos puertas vecinas. */
+  between: number;
+  /** Arriba y abajo de la puerta. */
+  margin: number;
+  /** Bisagras por puerta: cada tramo rige hasta `upTo` mm de alto; el último, sin `upTo`, para las más altas. */
+  counts: { upTo?: number; qty: number }[];
+  note?: string;
+}
+export type SlideOptions = Partial<Omit<SlideModel, 'id' | 'name'>>;
+export type HingeOptions = Partial<Omit<HingeModel, 'id' | 'name'>>;
+
+/** Herrajes del proyecto. Ver src/core/fittings.ts. */
+export interface ProjectFittings {
+  /** Modelos propios; uno con el id de un modelo incluido lo reemplaza. */
+  slides?: SlideModel[];
+  hinges?: HingeModel[];
+  /** Modelos elegidos para todo el proyecto. Faltan = los muebles se generan con las medidas de siempre. */
+  slide?: string;
+  hinge?: string;
+  /** Holgura mínima (mm) que exige la revisión del diseño hasta el cielo y entre dos muros. */
+  minGap?: { ceiling?: number; wall?: number };
 }
 
 export type HardwareRule = 'hinge' | 'handle' | 'shelfpin' | 'slide';
@@ -219,6 +300,8 @@ export interface HardwareItem {
   qty: number;
   /** Si tiene regla, "Calcular herrajes" recalcula su cantidad a partir del diseño. */
   rule?: HardwareRule;
+  /** Lo creó «Calcular herrajes» para un modelo elegido (corredera, bisagra o pata): también recalcula su cantidad. */
+  model?: string;
 }
 
 /** Espacio donde va el mueble: piso, muro del fondo, muros laterales y una ventana opcional en el muro del fondo. */
@@ -268,6 +351,8 @@ export interface Project {
   views?: SavedView[];
   /** Ajustes de corte (refilado, tapacanto, planchas disponibles...). Falta = se corta como siempre: solo `kerf`. Ver docs/cortes.md. */
   cut?: ProjectCut;
+  /** Correderas y bisagras elegidas, biblioteca propia y holguras mínimas. Falta = todo como siempre. Ver docs/fabricacion.md. */
+  fittings?: ProjectFittings;
 }
 
 /** Vista guardada: cámara 3D (posición, objetivo, ortográfica y capas apagadas) o encuadre de un dibujo 2D. */

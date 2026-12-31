@@ -1,4 +1,6 @@
 import { edgeMeters } from './edges';
+import { hingeCount, hingeFor, slideFor, slideLength } from './fittings';
+import { groupOf } from './furniture';
 import { nest, type NestingResult } from './nesting';
 import { isSolid } from './solids';
 import { defaultHardware, type HardwareItem, type Project, type StockSheet } from './types';
@@ -55,28 +57,55 @@ export function budget(project: Project, result: NestingResult = nest(project)):
 
 /** Cantidades de herrajes deducidas del diseño: bisagras y manijas por puerta, soportes por repisa, correderas por cajón. */
 export function hardwareCounts(project: Project): Record<'hinge' | 'handle' | 'shelfpin' | 'slide', number> {
-  const c = { hinge: 0, handle: 0, shelfpin: 0, slide: 0 };
-  for (const p of project.parts) {
-    if (isSolid(p)) continue; // las formas sólidas no son puertas, cajones ni repisas
-    const name = p.name.toLowerCase();
-    const height = Math.max(...p.size);
-    if (name.includes('puerta')) {
-      c.hinge += height > 1600 ? 4 : height > 900 ? 3 : 2;
-      c.handle += 1;
-    } else if (name.includes('cajón') && name.includes('frente')) {
-      c.handle += 1;
-      c.slide += 1;
-    } else if (name.includes('entrepaño')) {
-      c.shelfpin += 4;
-    }
-  }
+  const { rules, models } = countHardware(project), c = { ...rules };
+  for (const [k, m] of models) if (k.startsWith('hinge:')) c.hinge += m.qty; else if (k.startsWith('slide:')) c.slide += m.qty;
   return c;
 }
 
-/** Recalcula las cantidades de los herrajes con regla y conserva los manuales. */
+/** `rules`: lo que no tiene modelo elegido. `models`: por modelo (la corredera, además por largo), con el nombre que se muestra. */
+function countHardware(project: Project) {
+  const rules = { hinge: 0, handle: 0, shelfpin: 0, slide: 0 };
+  const models = new Map<string, { name: string; qty: number }>();
+  const add = (key: string, name: string, qty: number) => { const m = models.get(key); if (m) m.qty += qty; else models.set(key, { name, qty }); };
+  for (const p of project.parts) {
+    const name = p.name.toLowerCase(), group = groupOf(p), spec = project.cabinets?.[group];
+    if (isSolid(p)) { // las formas sólidas no son puertas, cajones ni repisas
+      if (spec?.base?.kind === 'patas' && /\bpata \d+$/.test(name)) add(`leg:${p.size[1]}`, `Pata de ${fmtMm(p.size[1])} mm`, 1);
+      continue;
+    }
+    const height = Math.max(...p.size);
+    if (name.includes('puerta')) {
+      const h = hingeFor(project, spec);
+      if (h) add(`hinge:${h.id}`, h.name, hingeCount(h, height)); else rules.hinge += height > 1600 ? 4 : height > 900 ? 3 : 2;
+      rules.handle += 1;
+    } else if (name.includes('cajón') && name.includes('frente')) {
+      const s = slideFor(project, spec);
+      if (s) {
+        // el largo sale de la caja dibujada, no de lo que cabría: es lo que se va a cortar
+        const side = project.parts.find((q) => groupOf(q) === group && q.name === p.name.replace(/frente/i, 'lado izq'));
+        const len = side && slideLength(s, Math.max(...side.size));
+        add(`slide:${s.id}:${len ?? '?'}`, `${s.name}${len ? ` de ${fmtMm(len)} mm` : ''} (par)`, 1);
+      } else rules.slide += 1;
+      rules.handle += 1;
+    } else if (name.includes('entrepaño')) {
+      rules.shelfpin += 4;
+    }
+  }
+  return { rules, models };
+}
+
+/** Recalcula las cantidades de los herrajes con regla o modelo y conserva los manuales. Un modelo que ya no se usa queda en 0 si tenía precio. */
 export function applyAutoHardware(project: Project): HardwareItem[] {
-  const counts = hardwareCounts(project);
+  const { rules, models } = countHardware(project);
   const items = project.hardware?.length ? project.hardware : defaultHardware();
-  project.hardware = items.map((h) => (h.rule ? { ...h, qty: counts[h.rule] } : h));
+  project.hardware = items.flatMap((h): HardwareItem[] => {
+    if (h.model !== undefined) {
+      const m = models.get(h.model);
+      models.delete(h.model);
+      return m ? [{ ...h, ...m }] : h.price > 0 ? [{ ...h, qty: 0 }] : [];
+    }
+    return [h.rule ? { ...h, qty: rules[h.rule] } : h];
+  });
+  for (const [model, m] of models) project.hardware.push({ id: model, name: m.name, price: 0, qty: m.qty, model });
   return project.hardware;
 }

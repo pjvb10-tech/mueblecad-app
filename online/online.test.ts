@@ -79,7 +79,7 @@ test('cada usuario ve y toca solo lo suyo', async () => {
   const p = await subir(a, llamado('de Ana')), e = await enlazar(a, p.id);
   assert.deepEqual((await b.pedir('GET', 'proyectos')).j.proyectos, []);
   for (const [m, ruta, cuerpo] of [
-    ['PUT', `proyectos/${p.id}`, llamado('x')], ['DELETE', `proyectos/${p.id}`], ['GET', `proyectos/${p.id}/muros`], ['PUT', `proyectos/${p.id}/notas`, { notas: [] }],
+    ['PUT', `proyectos/${p.id}`, llamado('x')], ['DELETE', `proyectos/${p.id}`], ['GET', `proyectos/${p.id}/muros`], ['GET', `proyectos/${p.id}/revision`], ['PUT', `proyectos/${p.id}/notas`, { notas: [] }],
     ['PUT', `proyectos/${p.id}/catalogo`, { items: [] }], ['PUT', `proyectos/${p.id}/texturas/a.png`, TINY_PNG], ['POST', `proyectos/${p.id}/enlaces`, { dias: null }], ['DELETE', `enlaces/${e.proyecto.enlaces[0].id}`],
   ] as [string, string, unknown?][]) assert.equal((await b.pedir(m, ruta, cuerpo)).estado, 404, `${m} ${ruta}`);
   assert.equal((await a.pedir('GET', 'proyectos')).j.proyectos[0].nombre, 'de Ana');
@@ -179,6 +179,8 @@ test('texturas: se informa lo que falta, se completan y se sirven solo con el en
 
 test('notas: se guardan, se publican y se validan', async () => {
   const c = await entrar('ana'), p = await subir(c, mcad(conSecretos())), { token } = await enlazar(c, p.id), base = `proyectos/${p.id}`;
+  const rev = (await c.pedir('GET', `${base}/revision`)).j;
+  assert.ok(Array.isArray(rev.findings) && Array.isArray(rev.limits));
   const { habitaciones } = (await c.pedir('GET', `${base}/muros`)).j;
   const norte = habitaciones[0].muros.find((m: any) => m.lado === 'norte');
   assert.deepEqual(norte.aberturas, ['D1']);

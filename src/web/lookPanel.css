@@ -1,0 +1,11 @@
+/* Controles «Abrir y desarmar» (lookPanel.ts), compartidos por la aplicación y el visor en línea. */
+.mirar { background: #fff; color: var(--text); overflow: auto; }
+.mirar[hidden], .mirar [hidden] { display: none !important; }
+.mirar .cab { display: flex; align-items: center; gap: 8px; } .mirar .cab h2 { flex: 1; margin: 0; font-size: 16px; } .mirar .cab button { border: 0; font-size: 22px; line-height: 1; }
+.mirar .fila { display: flex; gap: 8px; margin-top: 8px; } .mirar .fila button { flex: 1; }
+.mirar label { display: flex; align-items: center; gap: 10px; margin-top: 8px; color: var(--text); font-size: inherit; } .mirar label > span { flex: none; min-width: 5.2em; }
+.mirar select { flex: 1; min-width: 0; width: 100%; } .mirar input[type=range] { flex: 1; min-width: 0; width: 100%; padding: 0 !important; border: 0; accent-color: var(--accent); } .mirar input[type=checkbox] { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+.mirar .dato { margin: 8px 0 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; } .mirar .dato b { color: var(--text); }
+.mirar summary { cursor: pointer; padding: 8px 0; } .mirar details { margin-top: 4px; }
+.mirar h3 { margin: 8px 0 4px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; } .mirar .lista { display: flex; flex-wrap: wrap; gap: 6px; }
+.mirar .lista button[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); color: #1d4ed8; font-weight: 600; }

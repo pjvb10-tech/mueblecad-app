@@ -7,6 +7,7 @@ import { createStore, store as sharedStore, SCREENSHOT_FILE, DATA_DIR, type Stor
 import { createLibrary } from './library';
 import { fail, toolKit } from './mcpKit';
 import { projectView, registerBudgetTools, registerFurnitureTools, registerProjectTools } from './mcpCore';
+import { registerDesignTools } from './mcpDesign';
 import { registerFinishTools } from './mcpFinish';
 import { registerMeshTools } from './mcpMesh';
 import { registerRoomTools } from './mcpRooms';
@@ -71,6 +72,7 @@ kit.write('restore_backup', 'Restaura una copia de respaldo (nombre de list_back
 
 // ---------------------------------------------------------------- acabados, habitaciones, captura
 
+registerDesignTools(kit, store); // check_design, get_hardware_models, set_hardware_models (server/mcpDesign.ts)
 registerFinishTools(kit, store, lib);
 registerFormatTools(kit, store, DATA_DIR); // import_file, export_model, export_drawing, find_boards, convert_boards, list_formats (server/mcpFormats.ts)
 registerMeshTools(kit, store, DATA_DIR); // import_mesh (OBJ/STL/glTF -> piezas form 'mesh')

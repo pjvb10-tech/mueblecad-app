@@ -107,6 +107,8 @@ Cada descripción empieza con `[SOLO LECTURA]`, `[ESCRIBE project.json]` o `[ESC
 - `remove_part`, `remove_furniture`, `move_furniture`, `set_layer`, `clear_parts`, `fit_to_room`.
 - `set_edge_round({ id, edge: 0|2, radius, quitar? })`: canto redondeado (media caña); radio máximo = mitad del espesor de la pieza. Solo afecta al 3D.
 
+**Revisión y herrajes** (ver [fabricacion.md](fabricacion.md)): `check_design({ group? })` y `get_hardware_models` (lectura); `set_hardware_models` elige la corredera y la bisagra del proyecto y edita la biblioteca. `add_cabinet` y `resize_furniture` aceptan además `base`, `clearance`, `slide`, `slideOptions`, `hinge` y `hingeOptions` (`null` los quita).
+
 **Ajustes de corte** (ver [cortes.md](cortes.md)): `get_cut_settings`, `get_cut_rows` y `get_cut_report` (lectura); `set_cut_settings` (sierra, refilado, tapacanto, veta, objetivo; general o por material), `set_material_sheets` (planchas y retazos), `set_part_cut` (canto y veta por pieza), `apply_cut_profile`, `split_part`; `cut_profile` y `set_sheet_presets` (perfiles y medidas de referencia).
 
 **Cortes y presupuesto**: `auto_edges`, `calc_hardware`, `set_prices`, `get_budget`, `get_cutlist`, `optimize_cuts` (lectura salvo las tres primeras), `export_files` (CSV, DXF y G-code en `export/`).
