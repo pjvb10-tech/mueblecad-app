@@ -2,11 +2,8 @@ import type { Part, Vec3 } from './types';
 import { MAX_MESH_TRIANGLES, bboxOf, cleanMesh, decimateMesh, encodeMesh, weldMesh } from './mesh';
 
 /**
- * Importación de modelos 3D (OBJ, STL binario/ASCII, glTF/GLB) como piezas form 'mesh'. Capa pura: sin DOM, sin three.js,
- * sin dependencias (parsers propios), así funciona igual en Node (MCP, tests) y en el navegador (diálogo "Importar modelo 3D").
- *
- * SketchUp (.skp es propietario y no se lee): Archivo > Exportar > Modelo 3D > OBJ / STL / glTF / COLLADA (COLLADA no está soportado; usa OBJ).
- * SketchUp suele exportar en pulgadas (OBJ/STL según la opción "Unidades") o metros (glTF), con Z arriba.
+ * Importación de modelos 3D como piezas form 'mesh'. Aquí están los formatos sencillos (OBJ, STL, glTF/GLB) y la conversión común a piezas;
+ * el resto (STEP, IGES, BREP, DAE, 3MF, FBX, IFC, SKP…) se lee en src/core/formats y entra por `objectsToParts`. Capa pura: sin DOM ni three.js.
  */
 
 export type MeshFormat = 'obj' | 'stl' | 'gltf' | 'glb';
@@ -21,7 +18,7 @@ export interface ImportMeshOptions {
   /** Unidad de los números del archivo. Si falta: glTF = m; OBJ/STL se deduce por tamaño (ver detectUnit) y se avisa. */
   unidad?: MeshUnit;
   /** Eje que apunta hacia arriba en el archivo (por omisión 'y'; glTF siempre es 'y'). 'z' (SketchUp, CAD) se gira a nuestro Y arriba. */
-  ejeArriba?: 'y' | 'z';
+  ejeArriba?: 'x' | 'y' | 'z';
   /** Factor extra de escala (1 por omisión), después de la unidad. */
   escala?: number;
   /** Nombre de la pieza (si hay varias: "nombre - objeto"). Por omisión el nombre del archivo o "Modelo". */
@@ -50,9 +47,21 @@ export interface ImportMeshResult {
   unidad: MeshUnit;
   unidadDetectada: boolean;
   avisos: string[];
+  /** Color del archivo por pieza (id provisorio -> "#rrggbb"). */
+  colores: Record<string, string>;
+  /** Conjuntos que contienen a cada pieza en el archivo (id provisorio -> ruta). */
+  rutas: Record<string, string[]>;
 }
 
-interface RawObject { name: string; pos: number[]; idx: number[] }
+export interface RawObject {
+  name: string;
+  pos: number[];
+  idx: number[];
+  /** Color "#rrggbb" del material, si el archivo lo trae. */
+  color?: string;
+  /** Conjuntos que lo contienen, de fuera hacia dentro. */
+  path?: string[];
+}
 
 /** Unidad probable según la dimensión mayor del archivo (si el usuario no la da): <=20 m, <=500 cm, si no mm. Solo una heurística: se avisa. */
 export function detectUnit(maxDim: number): MeshUnit {
@@ -169,6 +178,9 @@ function nodeMatrix(n: Json): number[] {
   ];
 }
 
+/** Color lineal de glTF -> "#rrggbb" (sRGB). */
+const linearHex = (c: number[]): string => '#' + c.slice(0, 3).map((v) => Math.max(0, Math.min(255, Math.round((v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055) * 255))).toString(16).padStart(2, '0')).join('');
+
 export function parseGltf(data: Uint8Array, glb: boolean): RawObject[] {
   let json: Json, bin: Uint8Array | undefined;
   if (glb) {
@@ -213,13 +225,13 @@ export function parseGltf(data: Uint8Array, glb: boolean): RawObject[] {
   const children = new Set<number>(nodes.flatMap((n) => n.children ?? []));
   const sceneRoots: number[] = json.scenes?.[json.scene ?? 0]?.nodes ?? nodes.map((_, i) => i).filter((i) => !children.has(i));
   const objs: RawObject[] = [];
-  const walk = (i: number, parent: number[], depth: number) => {
+  const walk = (i: number, parent: number[], depth: number, path: string[]) => {
     if (depth > 64) throw new Error('glTF: jerarquía de nodos demasiado profunda.');
     const n = nodes[i];
     const m = mmul(parent, nodeMatrix(n));
     if (n.mesh !== undefined) {
       const mesh = json.meshes[n.mesh];
-      const o: RawObject = { name: n.name || mesh.name || `Objeto ${objs.length + 1}`, pos: [], idx: [] };
+      const o: RawObject = { name: n.name || mesh.name || `Objeto ${objs.length + 1}`, pos: [], idx: [], path };
       for (const p of mesh.primitives ?? []) {
         if ((p.mode ?? 4) !== 4) throw new Error('glTF: solo se admiten primitivas de triángulos (modo 4).');
         const P = read(p.attributes.POSITION);
@@ -230,13 +242,15 @@ export function parseGltf(data: Uint8Array, glb: boolean): RawObject[] {
         }
         const I = p.indices !== undefined ? read(p.indices) : Array.from({ length: P.length / 3 }, (_, k) => k);
         for (const k of I) o.idx.push(base + k);
+        const bc = json.materials?.[p.material]?.pbrMetallicRoughness?.baseColorFactor;
+        if (bc && !o.color) o.color = linearHex(bc);
       }
       if (o.idx.length) objs.push(o);
     }
-    for (const c of n.children ?? []) walk(c, m, depth + 1);
+    for (const c of n.children ?? []) walk(c, m, depth + 1, n.name ? [...path, n.name] : path);
   };
   const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-  for (const r of sceneRoots) walk(r, I, 0);
+  for (const r of sceneRoots) walk(r, I, 0, []);
   return objs;
 }
 
@@ -245,53 +259,69 @@ export function parseGltf(data: Uint8Array, glb: boolean): RawObject[] {
 const toBytes = (d: Uint8Array | ArrayBuffer | string): Uint8Array => (typeof d === 'string' ? new TextEncoder().encode(d) : d instanceof Uint8Array ? d : new Uint8Array(d));
 
 /**
- * Importa un modelo y devuelve el detalle (piezas, unidad usada y avisos). Lanza con mensajes en español si el archivo no sirve.
- * Convierte a nuestro sistema: mm, Y arriba, mano derecha (un modelo Z-arriba se gira -90° alrededor de X: (x, y, z) -> (x, z, -y)).
+ * Importa un OBJ, STL o glTF/GLB y devuelve el detalle (piezas, unidad usada y avisos). Lanza con mensajes en español si el archivo no sirve.
  */
 export function importMeshDetailed(data: Uint8Array | ArrayBuffer | string, opts: ImportMeshOptions = {}): ImportMeshResult {
   const bytes = toBytes(data);
   const format = opts.formato ?? detectFormat(bytes, opts.nombreArchivo);
-  const avisos: string[] = [];
-  const separar = opts.separar ?? 'objetos';
-  let objs: RawObject[];
-  if (format === 'obj') objs = parseObj(dec(bytes), separar === 'objetos');
-  else if (format === 'stl') objs = parseStl(bytes);
-  else if (format === 'gltf' || format === 'glb') objs = parseGltf(bytes, format === 'glb');
-  else throw new Error(`Formato "${String(format)}" no soportado (obj, stl, gltf, glb). COLLADA (.dae): exporta a OBJ.`);
-  if (!objs.length) throw new Error('El archivo no contiene triángulos.');
+  const objs = parseSimpleMesh(format, bytes, (opts.separar ?? 'objetos') === 'objetos');
+  const gltf = format === 'gltf' || format === 'glb';
+  return objectsToParts({ objs, ...(gltf ? { toMm: 1000, up: 'y' as const } : {}), avisos: [] }, { ...opts, ...(gltf ? { ejeArriba: 'y' as const } : {}), soldar: opts.soldar ?? format === 'stl' });
+}
 
-  // unidad
-  let unidad = opts.unidad, unidadDetectada = false;
-  if (!unidad) {
-    if (format === 'gltf' || format === 'glb') unidad = 'm';
-    else {
-      const b = bboxOf(objs.flatMap((o) => o.pos));
-      unidad = detectUnit(Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]));
-      unidadDetectada = true;
-      avisos.push(`Unidad no indicada: se supuso "${unidad}" por el tamaño del modelo; si no es correcta, repite con unidad (mm, cm, m, in, ft).`);
-    }
+export function parseSimpleMesh(format: MeshFormat, bytes: Uint8Array, split = true): RawObject[] {
+  if (format === 'obj') return parseObj(dec(bytes), split);
+  if (format === 'stl') return parseStl(bytes);
+  if (format === 'gltf' || format === 'glb') return parseGltf(bytes, format === 'glb');
+  throw new Error(`Formato "${String(format)}" no soportado (obj, stl, gltf, glb).`);
+}
+
+/** Caja de varios objetos, sin crear un arreglo gigante. */
+export function objectsBox(objs: { pos: ArrayLike<number> }[]): { min: Vec3; max: Vec3 } {
+  const min: Vec3 = [Infinity, Infinity, Infinity], max: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (const o of objs) { const b = bboxOf(o.pos); for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], b.min[k]); max[k] = Math.max(max[k], b.max[k]); } }
+  return { min, max };
+}
+
+/**
+ * Convierte los objetos leídos de un archivo en piezas 'mesh'. Pasa a nuestro sistema: mm, Y arriba, mano derecha
+ * (Z arriba: (x, y, z) -> (x, z, -y); X arriba: (x, y, z) -> (-y, x, z)). `toMm` y `up` son lo que declara el archivo; las opciones mandan.
+ */
+export function objectsToParts(src: { objs: RawObject[]; toMm?: number; up?: 'x' | 'y' | 'z'; avisos: string[] }, opts: ImportMeshOptions = {}): ImportMeshResult {
+  const avisos = [...src.avisos];
+  if (!src.objs.length) throw new Error('El archivo no contiene triángulos.');
+  let unidadDetectada = false, factor: number, unidad: MeshUnit;
+  if (opts.unidad) { unidad = opts.unidad; factor = MESH_UNITS[unidad]; }
+  else if (src.toMm) { factor = src.toMm; unidad = (Object.keys(MESH_UNITS) as MeshUnit[]).find((u) => Math.abs(MESH_UNITS[u] - factor) < 1e-9 * factor) ?? 'mm'; }
+  else {
+    const b = objectsBox(src.objs);
+    unidad = detectUnit(Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]));
+    factor = MESH_UNITS[unidad];
+    unidadDetectada = true;
+    avisos.push(`Unidad no indicada: se supuso "${unidad}" por el tamaño del modelo; si no es correcta, repite con unidad (mm, cm, m, in, ft).`);
   }
-  const up = format === 'gltf' || format === 'glb' ? 'y' : opts.ejeArriba ?? 'y';
-  const k = MESH_UNITS[unidad] * (opts.escala ?? 1);
+  const up = opts.ejeArriba ?? src.up ?? 'y';
+  const k = factor * (opts.escala ?? 1);
   if (!(k > 0) || !Number.isFinite(k)) throw new Error('escala inválida (debe ser un número mayor que 0).');
 
-  // a nuestro sistema (mm, Y arriba)
-  for (const o of objs) {
-    for (let i = 0; i < o.pos.length; i += 3) {
+  let objs = src.objs.map((o) => {
+    const pos = new Array<number>(o.pos.length);
+    for (let i = 0; i + 2 < o.pos.length; i += 3) {
       const x = o.pos[i] * k, y = o.pos[i + 1] * k, z = o.pos[i + 2] * k;
-      if (up === 'z') { o.pos[i] = x; o.pos[i + 1] = z; o.pos[i + 2] = -y; } else { o.pos[i] = x; o.pos[i + 1] = y; o.pos[i + 2] = z; }
+      if (up === 'z') { pos[i] = x; pos[i + 1] = z; pos[i + 2] = -y; } else if (up === 'x') { pos[i] = -y; pos[i + 1] = x; pos[i + 2] = z; } else { pos[i] = x; pos[i + 1] = y; pos[i + 2] = z; }
     }
-  }
-  if (separar === 'uno' && objs.length > 1) {
-    const all: RawObject = { name: 'Modelo', pos: [], idx: [] };
-    for (const o of objs) { const base = all.pos.length / 3; all.pos.push(...o.pos); for (const i of o.idx) all.idx.push(base + i); }
+    return { ...o, pos };
+  });
+  if (opts.separar === 'uno' && objs.length > 1) {
+    const all: RawObject = { name: 'Modelo', pos: [], idx: [], color: objs[0].color };
+    for (const o of objs) { const base = all.pos.length / 3; for (const v of o.pos) all.pos.push(v); for (const i of o.idx) all.idx.push(base + i); }
     objs = [all];
   }
 
-  const weld = opts.soldar ?? format === 'stl';
   const max = opts.maxTriangulos ?? MAX_MESH_TRIANGLES;
+  let flat = 0;
   const cleaned = objs.map((o) => {
-    let r = weld ? weldMesh(o.pos, o.idx) : { positions: o.pos, indices: o.idx };
+    let r = opts.soldar ? weldMesh(o.pos, o.idx) : { positions: o.pos, indices: o.idx };
     r = cleanMesh(r.positions, r.indices);
     if (r.indices.length / 3 > max) {
       if (!opts.decimar) throw new Error(`"${o.name}" tiene ${r.indices.length / 3} triángulos y el máximo por pieza es ${max}. Reintenta con decimar=true (simplifica la malla) o exporta una versión más liviana.`);
@@ -299,14 +329,22 @@ export function importMeshDetailed(data: Uint8Array | ArrayBuffer | string, opts
       r = decimateMesh(r.positions, r.indices, max);
       avisos.push(`"${o.name}": decimada de ${n0} a ${r.indices.length / 3} triángulos.`);
     }
-    return { name: o.name, ...r };
-  }).filter((o) => o.indices.length);
-  if (!cleaned.length) throw new Error('Tras limpiar triángulos degenerados no queda geometría.');
+    return { name: o.name, color: o.color, path: o.path ?? [], ...r };
+  }).filter((o) => {
+    if (!o.indices.length) return false;
+    // un objeto sin espesor (una cara suelta, una textura 2D) no puede ser una pieza: se omite y se avisa
+    const b = bboxOf(o.positions);
+    if (objs.length > 1 && [0, 1, 2].some((a) => Math.round((b.max[a] - b.min[a]) * 1e4) <= 0)) { flat++; return false; }
+    return true;
+  });
+  if (flat) avisos.push(`Se omitieron ${flat} objeto(s) planos, sin espesor.`);
+  if (!cleaned.length) throw new Error('Tras limpiar triángulos degenerados no queda geometría con volumen.');
 
-  const gmin = bboxOf(cleaned.flatMap((o) => o.positions)).min;
+  const gmin = objectsBox(cleaned.map((o) => ({ pos: o.positions }))).min;
   const origin = opts.centrar === false ? ([0, 0, 0] as Vec3) : gmin;
   const place = opts.centrar === false ? ([0, 0, 0] as Vec3) : opts.posicion ?? ([0, 0, 0] as Vec3);
   const base = opts.nombre ?? opts.nombreArchivo?.replace(/\.[^.]+$/, '').replace(/^.*[\\/]/, '') ?? 'Modelo';
+  const colores: Record<string, string> = {}, rutas: Record<string, string[]> = {};
   const parts: Part[] = cleaned.map((o, i) => {
     const { mesh, min } = encodeMesh(o.positions, o.indices, max);
     const part: Part = {
@@ -319,10 +357,12 @@ export function importMeshDetailed(data: Uint8Array | ArrayBuffer | string, opts
       mesh,
     };
     if (opts.grupo) part.group = opts.grupo;
+    if (o.color) colores[part.id] = o.color;
+    if (o.path.length) rutas[part.id] = o.path;
     return part;
   });
   if (parts.length > 500) avisos.push(`El modelo trae ${parts.length} objetos; considera separar='uno'.`);
-  return { parts, unidad, unidadDetectada, avisos };
+  return { parts, unidad, unidadDetectada, avisos, colores, rutas };
 }
 
 /** Importa un modelo 3D y devuelve las piezas (ids provisorios "mesh1"...). Ver ImportMeshOptions e importMeshDetailed. */

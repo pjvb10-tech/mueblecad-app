@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#ffffff" />
+  <link rel="icon" href="data:," />
+  <title>Planos</title>
+  <link rel="stylesheet" href="./comun.css" />
+  <link rel="stylesheet" href="./ver.css" />
+</head>
+<body>
+  <main id="espera"><div class="logo">Mueble<span>CAD</span></div><p id="esperaTexto" role="status">Cargando el proyecto…</p><button id="reintentar" hidden>Reintentar</button></main>
+  <div id="app" hidden>
+    <header>
+      <div class="titulo"><h1 id="nombre"></h1><small id="fecha" class="tenue"></small></div>
+      <nav aria-label="Secciones">
+        <button data-tab="d3" aria-current="page">Vista 3D</button><button data-tab="planos">Planos</button><button data-tab="muebles">Muebles</button>
+      </nav>
+    </header>
+    <div class="barra">
+      <label id="salaCaja"><span class="oculto">Habitación</span><select id="sala"></select></label>
+      <button id="capasBtn" aria-expanded="false" aria-controls="capas">Mostrar</button>
+      <div id="capas" hidden></div>
+    </div>
+    <section id="d3" aria-label="Vista 3D">
+      <canvas id="lienzo3d"></canvas>
+      <div class="flotante"><button id="encuadrar">Encuadrar</button><button id="arriba">Desde arriba</button></div>
+      <p id="ayuda3d" class="ayuda">Un dedo gira, dos dedos acercan y desplazan. Toca un mueble para ver sus medidas.</p>
+    </section>
+    <section id="planos" aria-label="Planos" hidden>
+      <div id="hojas" class="hojas" role="group" aria-label="Hojas"></div>
+      <div class="hoja">
+        <div id="plano"></div>
+        <div class="flotante"><button id="mas" aria-label="Acercar">+</button><button id="menos" aria-label="Alejar">−</button><button id="todo">Ver todo</button></div>
+      </div>
+      <div id="detalle"></div>
+    </section>
+    <section id="muebles" aria-label="Muebles" hidden></section>
+    <aside id="ficha" role="region" aria-label="Datos del mueble" hidden></aside>
+    <footer>Verificar medidas en obra · medidas en mm</footer>
+  </div>
+  <script type="module" src="./ver.ts"></script>
+</body>
+</html>

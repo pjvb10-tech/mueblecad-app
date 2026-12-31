@@ -1,7 +1,8 @@
 import type { Part, Project } from './types';
 import { cutPiece, rebateText, type NestingResult, type Placement } from './nesting';
 import { edgeMeters } from './edges';
-import { outline, polygonArea, type Pt } from './shapes';
+import { cutRebates, cutSettingsFor, cutShape, cutSize } from './cutSettings';
+import { outline, outlineRect, type Pt } from './shapes';
 import { isSolid, solidsList, FORM_NAMES } from './solids';
 import { fmtMm } from './units';
 
@@ -12,13 +13,21 @@ export function piecesCsv(project: Project, result: NestingResult): string {
   const where = new Map<string, { sheet: number; x: number; y: number; rotated: boolean }>();
   for (const s of result.sheets) for (const p of s.placements) where.set(p.partId, { sheet: s.index, x: p.x, y: p.y, rotated: p.rotated });
   const head = ['Mueble', 'Pieza', 'Material', 'Largo', 'Ancho', 'Espesor', 'Tapacanto largos', 'Tapacanto anchos', 'Tapacanto m', 'Rebajes', 'Plancha', 'X en plancha', 'Y en plancha', 'Rotada'];
+  // Con ajustes de corte se agregan al final la medida que debe salir de la sierra y el espesor de los cantos; Largo y Ancho siguen siendo la medida terminada.
+  if (project.cut) head.push('Largo corte', 'Ancho corte', 'Espesor tapacanto largos', 'Espesor tapacanto anchos');
+  const cutCols = (part: Part) => {
+    if (!project.cut) return [];
+    const s = cutSize(part, cutSettingsFor(project, part.material));
+    const pair = (a: number, b: number) => (a && b && a !== b ? `${fmtMm(a)} / ${fmtMm(b)}` : a || b ? fmtMm(a || b) : '');
+    return [fmtMm(s.cutLength, 0, 3), fmtMm(s.cutWidth, 0, 3), pair(s.bands.l1, s.bands.l2), pair(s.bands.a1, s.bands.a2)];
+  };
   const rows = project.parts
     .filter((p) => !project.materials.find((m) => m.id === p.material)?.purchased && !isSolid(p))
     .map((part) => {
       const c = cutPiece(part);
       const w = where.get(part.id);
       return [part.group ?? '', part.name, project.materials.find((m) => m.id === part.material)?.name ?? part.material, fmtMm(c.length, 0, 3), fmtMm(c.width, 0, 3), fmtMm(c.thickness, 0, 3),
-        part.edges?.largo ?? 0, part.edges?.ancho ?? 0, edgeMeters(part).toFixed(2), rebateText(part), w?.sheet ?? '', w ? fmtMm(w.x, 0, 3) : '', w ? fmtMm(w.y, 0, 3) : '', w ? (w.rotated ? 'sí' : 'no') : ''];
+        part.edges?.largo ?? 0, part.edges?.ancho ?? 0, edgeMeters(part).toFixed(2), rebateText(part), w?.sheet ?? '', w ? fmtMm(w.x, 0, 3) : '', w ? fmtMm(w.y, 0, 3) : '', w ? (w.rotated ? 'sí' : 'no') : '', ...cutCols(part)];
     });
   const q = (r: (string | number)[]) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(';');
   const lines = [head, ...rows].map(q);
@@ -40,13 +49,15 @@ export interface PlacedPiece {
   rebates: { a: Pt; b: Pt; width: number; depth: number }[];
 }
 
-/** Contorno de una pieza ya ubicada en la plancha, en mm con Y hacia arriba (origen en la esquina inferior izquierda de la plancha). */
+/** Contorno DE CORTE de una pieza ya ubicada en la plancha, en mm con Y hacia arriba (origen en la esquina inferior izquierda de la plancha). Muescas, huecos y rebajes quedan donde corresponde en la pieza terminada. */
 export function placedPiece(part: Part | undefined, pl: Placement, sheetH: number): PlacedPiece {
-  const o = part ? outline(part.size, part.shape) : { outer: [[0, 0], [pl.w, 0], [pl.w, pl.h], [0, pl.h]] as Pt[], holes: [] as Pt[][] };
+  const d = pl.delta;
+  const [cl, cw] = pl.rotated ? [pl.h, pl.w] : [pl.w, pl.h];
+  const o = part ? (d ? outlineRect(cl, cw, cutShape(part.shape, d)) : outline(part.size, part.shape)) : { outer: [[0, 0], [pl.w, 0], [pl.w, pl.h], [0, pl.h]] as Pt[], holes: [] as Pt[][] };
   const map = ([u, v]: Pt): Pt => (pl.rotated ? [pl.x + v, sheetH - (pl.y + u)] : [pl.x + u, sheetH - (pl.y + v)]);
   const L = pl.rotated ? pl.h : pl.w;
   const W = pl.rotated ? pl.w : pl.h;
-  const rebates = (part?.rebates ?? []).map((r) => {
+  const rebates = (d ? cutRebates(part?.rebates, d) : part?.rebates ?? []).map((r) => {
     const h = r.width / 2;
     const line: [Pt, Pt] = [[0, h], [L, h]]; // edge 0
     const [a, b] = r.edge === 0 ? line : r.edge === 1 ? [[L - h, 0], [L - h, W]] as [Pt, Pt] : r.edge === 2 ? [[0, W - h], [L, W - h]] as [Pt, Pt] : [[h, 0], [h, W]] as [Pt, Pt];
@@ -69,13 +80,18 @@ export function dxf(project: Project, result: NestingResult): string {
   for (const s of result.sheets) {
     const { sheetW, sheetH } = s.material;
     poly('PLANCHA', [[0, 0], [sheetW, 0], [sheetW, sheetH], [0, sheetH]], oy);
-    text('ETIQUETA', 0, oy + sheetH + 40, 40, `${s.material.name} - plancha ${s.index}`);
+    text('ETIQUETA', 0, oy + sheetH + 40, 40, `${s.material.name} - ${s.stock?.offcut ? 'retazo' : 'plancha'} ${s.index}`);
+    if (project.cut) {
+      const { x, y, w, h } = s.usable;
+      if (w < sheetW || h < sheetH) poly('REFILADO', [[x, sheetH - y - h], [x + w, sheetH - y - h], [x + w, sheetH - y], [x, sheetH - y]], oy);
+      for (const o of s.offcuts) if (o.useful) text('SOBRANTE', o.x + 20, oy + sheetH - o.y - o.h / 2, Math.min(30, o.h / 4), `Sobrante ${fmtMm(o.w, 0, 1).replace(',', '.')}x${fmtMm(o.h, 0, 1).replace(',', '.')}`);
+    }
     for (const pl of s.placements) {
       const piece = placedPiece(project.parts.find((p) => p.id === pl.partId), pl, sheetH);
       poly('CORTE', piece.outer, oy);
       piece.holes.forEach((h) => poly('HUECOS', h, oy));
       piece.rebates.forEach((r) => line('REBAJE', r.a[0], oy + r.a[1], r.b[0], oy + r.b[1]));
-      text('ETIQUETA', pl.x + 20, oy + sheetH - pl.y - pl.h / 2, Math.min(30, pl.h / 4), `${pl.name} ${fmtMm(pl.w, 0, 1).replace(',', '.')}x${fmtMm(pl.h, 0, 1).replace(',', '.')}`);
+      text('ETIQUETA', pl.x + 20, oy + sheetH - pl.y - pl.h / 2, Math.min(30, pl.h / 4), `${pl.name} ${fmtMm(pl.w, 0, pl.delta ? 2 : 1).replace(',', '.')}x${fmtMm(pl.h, 0, pl.delta ? 2 : 1).replace(',', '.')}`);
     }
     for (const c of s.cuts) {
       if (c.orientation === 'h') { line('SECUENCIA', c.from, oy + sheetH - c.pos, c.to, oy + sheetH - c.pos); text('SECUENCIA', c.from + 5, oy + sheetH - c.pos + 5, 25, String(c.n)); }
@@ -104,6 +120,12 @@ export interface GcodeOptions {
 }
 
 export const DEFAULT_GCODE: GcodeOptions = { toolDiameter: 6, feed: 1800, plungeFeed: 600, passDepth: 6, safeZ: 8, spindle: 18000 };
+
+/** Avisos antes de mandar el G-code a la fresadora: la fresa corta por fuera de cada pieza y necesita al menos su diámetro entre piezas vecinas. */
+export function gcodeWarnings(result: NestingResult, toolDiameter: number = DEFAULT_GCODE.toolDiameter): string[] {
+  const thin = [...new Set(result.sheets.filter((s) => s.kerf < toolDiameter && s.placements.length > 1).map((s) => s.material.name))];
+  return thin.length ? [`La fresa de ${fmtMm(toolDiameter)} mm es más gruesa que la separación entre piezas (grosor de corte) en ${thin.join(', ')}: comería las piezas vecinas. Para CNC pon el grosor de corte en ${fmtMm(toolDiameter)} mm o más.`] : [];
+}
 
 const dedupe = (pts: Pt[]) => pts.filter((p, i) => { const q = pts[(i + pts.length - 1) % pts.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6; });
 

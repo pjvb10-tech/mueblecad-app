@@ -1,0 +1,17 @@
+.cutbox { background: #fff; border: 1px solid var(--line); border-radius: 10px; margin: 10px 0; }
+.cutbox > summary { padding: 10px 14px; cursor: pointer; font-weight: 600; }
+.cutbox > summary span { font-weight: 400; color: var(--muted); font-size: 13px; margin-left: 6px; }
+.cutbox .in { padding: 4px 14px 14px; }
+.cutbox .bar { align-items: center; } .cutbox .bar select { width: auto; min-width: 200px; }
+.cutgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px 16px; align-items: end; }
+.cutgrid label { display: block; font-size: 12px; color: var(--muted); }
+.cutgrid label.chk, .cuttrim label.chk { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--text); }
+.cutgrid input[type=checkbox], .cuttrim input[type=checkbox], .cutbox td input[type=checkbox] { width: auto; }
+.cutgrid .pair { display: flex; gap: 6px; align-items: center; }
+.cutgrid .over, .cuttrim .over { color: var(--accent); font-weight: 600; }
+.cutbox h4 { margin: 16px 0 6px; font-size: 13px; }
+.cuttrim { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 16px; }
+.cuttrim > div > label:first-child { font-size: 12px; color: var(--muted); display: block; }
+.cutloss td.num, .cutloss th.num { white-space: nowrap; } .cutloss tr.tot td { font-weight: 700; border-top: 2px solid var(--line); }
+.cutloss small { color: var(--muted); font-weight: 400; }
+.cutsplit { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }

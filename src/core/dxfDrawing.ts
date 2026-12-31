@@ -187,7 +187,7 @@ export function drawingToDxf(input: Drawing | Drawing[], opts: DxfExportOptions 
       g(52, e.angle ?? 0); g(41, 1); g(77, 0); g(78, nat.defs.length);
       for (const a of nat.defs) { g(53, a); g(43, 0); g(44, 0); g(45, 0); g(46, e.scale ?? DEFAULT_SPACING); g(79, 0); }
     }
-    g(47, 1); g(98, 0);
+    g(98, 0); // sin 47 (tamaño de píxel): AutoCAD lo rechaza en sombreados que no lo piden
   };
 
   const emitEntity = (drawing: Drawing, names: Map<string, string>, e: Entity, inBlock: boolean): void => {
@@ -262,7 +262,7 @@ export function drawingToDxf(input: Drawing | Drawing[], opts: DxfExportOptions 
   const hLayerTable = H(), hLtypeTable = H(), hStyleTable = H(), hVportTable = H(), hViewTable = H(), hUcsTable = H(), hAppidTable = H(), hDimTable = H(), hBrTable = H();
   const hStyle = H(),hLtByBlock = H(), hLtByLayer = H(), hLtCont = H();
   const hLayer0 = H();
-  const hRootDict = H(), hGroupDict = H();
+  const hRootDict = H(), hGroupDict = H(), hPlotDict = H(), hPlotNormal = H();
 
   // HEADER (al final se conoce el seed)
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, vh = Math.max(y1 - y0, (x1 - x0) / 1.5, 10) * 1.1;
@@ -301,7 +301,9 @@ export function drawingToDxf(input: Drawing | Drawing[], opts: DxfExportOptions 
     g(2, ol.name); g(70, String(flags)); g(62, String(l.on ? aci : -aci));
     if (isHexColor(l.color) && trueColor) g(420, parseInt(l.color.slice(1), 16));
     g(6, LTYPES[l.linetype ?? 'continuous'].name);
-    if (l.lineweight) g(370, String(lwCode(l.lineweight)));
+    if (/^defpoints$/i.test(ol.name)) g(290, '0'); // AutoCAD exige que DEFPOINTS no se imprima
+    g(370, String(l.lineweight ? lwCode(l.lineweight) : -3));
+    g(390, hPlotNormal); // PlotStyleName: AutoCAD rechaza el archivo («Error in LAYER Table») si falta
   });
   g(0, 'ENDTAB');
   // STYLE
@@ -345,8 +347,10 @@ export function drawingToDxf(input: Drawing | Drawing[], opts: DxfExportOptions 
 
   const tail: string[] = [];
   g(0, 'SECTION'); g(2, 'OBJECTS');
-  g(0, 'DICTIONARY'); g(5, hRootDict); g(330, '0'); g(100, 'AcDbDictionary'); g(281, '1'); g(3, 'ACAD_GROUP'); g(350, hGroupDict);
+  g(0, 'DICTIONARY'); g(5, hRootDict); g(330, '0'); g(100, 'AcDbDictionary'); g(281, '1'); g(3, 'ACAD_GROUP'); g(350, hGroupDict); g(3, 'ACAD_PLOTSTYLENAME'); g(350, hPlotDict);
   g(0, 'DICTIONARY'); g(5, hGroupDict); g(330, hRootDict); g(100, 'AcDbDictionary'); g(281, '1');
+  g(0, 'ACDBDICTIONARYWDFLT'); g(5, hPlotDict); g(330, hRootDict); g(100, 'AcDbDictionary'); g(281, '1'); g(3, 'Normal'); g(350, hPlotNormal); g(100, 'AcDbDictionaryWithDefault'); g(340, hPlotNormal);
+  g(0, 'ACDBPLACEHOLDER'); g(5, hPlotNormal); g(330, hPlotDict);
   g(0, 'ENDSEC'); g(0, 'EOF');
   for (const s of out.splice(0)) tail.push(s);
 
@@ -459,7 +463,7 @@ const INSUNITS_MM: Record<number, [number, string]> = {
 const NAMED_UNITS: Record<Exclude<DxfUnits, 'auto'>, number> = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 304.8 };
 
 const DIM_LAYER = /(^|[^a-z])(cotas?|dims?|dimension(es|s)?)([^a-z]|$)|^defpoints$/i;
-const NOT_DRAWN = new Set(['POINT', 'IMAGE', 'LEADER', 'MLEADER', 'MLINE', 'WIPEOUT', 'VIEWPORT', 'ATTRIB', 'ATTDEF', 'REGION', '3DSOLID', 'BODY', 'RAY', 'XLINE', 'TRACE', 'OLE2FRAME', 'TOLERANCE', 'SHAPE', 'ACAD_TABLE', 'MESH', 'SURFACE', 'UNDERLAY', 'PDFUNDERLAY']);
+const NOT_DRAWN = new Set(['POINT', 'IMAGE', 'MLEADER', 'MLINE', 'WIPEOUT', 'VIEWPORT', 'ATTDEF', 'REGION', '3DSOLID', 'BODY', 'RAY', 'XLINE', 'TRACE', 'OLE2FRAME', 'TOLERANCE', 'SHAPE', 'ACAD_TABLE', 'MESH', 'SURFACE', 'UNDERLAY', 'PDFUNDERLAY']);
 
 
 // ---- HATCH: dxf-parser no lo entrega, se lee a mano del texto (secciones ENTITIES y BLOCKS)
@@ -469,11 +473,56 @@ interface RawHatch {
   loops: (PolyVertex[] | null)[]; angle: number; scale: number; defs: { ang: number; dx: number; dy: number }[];
 }
 
-function scanHatches(text: string): RawHatch[] {
-  if (!/^[ \t]*HATCH[ \t]*\r?$/m.test(text)) return [];
+type Pair = [number, string];
+const dxfPairs = (text: string): Pair[] => {
   const lines = text.split(/\r?\n/);
-  const ps: [number, string][] = [];
+  const ps: Pair[] = [];
   for (let i = 0; i + 1 < lines.length; i += 2) ps.push([parseInt(lines[i].trim(), 10), lines[i + 1].trim()]);
+  return ps;
+};
+
+/**
+ * ATTRIB (textos de los bloques: números de puerta, cajetín…), LEADER (directrices) y pesos de SPLINE racionales: dxf-parser no los entrega.
+ * `block` = nombre del BLOCK que los contiene (undefined en ENTITIES).
+ */
+function scanExtras(ps: Pair[]): { ents: { block?: string; ent: Ent }[]; weights: Map<string, number[]>; flipped: Set<string> } {
+  const ents: { block?: string; ent: Ent }[] = [], weights = new Map<string, number[]>(), flipped = new Set<string>();
+  let section = '', block: string | undefined;
+  for (let i = 0; i < ps.length; i++) {
+    if (ps[i][0] !== 0) continue;
+    const type = ps[i][1];
+    let end = i + 1;
+    while (end < ps.length && ps[end][0] !== 0) end++;
+    const body = ps.slice(i + 1, end);
+    const get = (c: number): string | undefined => body.find((p) => p[0] === c)?.[1];
+    const n = (c: number): number | undefined => { const v = get(c); return v === undefined ? undefined : Number(v); };
+    if (type === 'SECTION') section = get(2) ?? '';
+    else if (type === 'ENDSEC') section = '';
+    else if (type === 'BLOCK' && section === 'BLOCKS') block = get(2);
+    else if (type === 'ENDBLK') block = undefined;
+    if (section !== 'ENTITIES' && section !== 'BLOCKS') continue;
+    const where = section === 'BLOCKS' && block ? { block } : {};
+    const common = (): Partial<Ent> => {
+      const tc = n(420), ci = n(62);
+      return { layer: get(8) ?? '0', handle: get(5), ...(ci !== undefined ? { colorIndex: ci } : {}), ...(tc !== undefined ? { color: tc & 0xffffff } : ci !== undefined && ci > 0 && ci < 256 ? { color: parseInt(aciToHex(ci, true).slice(1), 16) } : {}), ...(get(67) === '1' ? { inPaperSpace: true } : {}), ...(get(60) === '1' ? { visible: false } : {}), ...(n(230) !== undefined ? { extrusionDirectionZ: n(230) } : {}) };
+    };
+    if (type === 'ATTRIB') {
+      if (((n(70) ?? 0) & 1) === 1) continue; // atributo invisible
+      // en un ATTRIB de varias líneas el MTEXT incrustado repite códigos: manda el primer grupo
+      ents.push({ ...where, ent: { type: 'ATTRIB', ...common(), text: get(1) ?? '', textHeight: n(40), rotation: n(50), halign: n(72), valign: n(74), startPoint: { x: n(10) ?? 0, y: n(20) ?? 0 }, ...(n(11) !== undefined ? { endPoint: { x: n(11)!, y: n(21) ?? 0 } } : {}) } });
+    } else if (type === 'LEADER') {
+      const vertices: Pt[] = [];
+      for (let k = 0; k + 1 < body.length; k++) if (body[k][0] === 10 && body[k + 1][0] === 20) vertices.push({ x: Number(body[k][1]), y: Number(body[k + 1][1]) });
+      ents.push({ ...where, ent: { type: 'LEADER', ...common(), extrusionDirectionZ: undefined, vertices } });
+    } else if (type === 'SPLINE') {
+      const w = body.filter((p) => p[0] === 41).map((p) => Number(p[1])), h = get(5);
+      if (h && w.length) weights.set(h, w);
+    } else if ((type === 'CIRCLE' || type === 'TEXT' || type === 'ELLIPSE') && (n(230) ?? 1) < 0) { const h = get(5); if (h) flipped.add(h); } // el parser no entrega su normal
+  }
+  return { ents, weights, flipped };
+}
+
+function scanHatches(ps: Pair[]): RawHatch[] {
   const num = (j: number): number => Number(ps[j]?.[1]);
   const out: RawHatch[] = [];
   let section = '', block: string | undefined;
@@ -534,7 +583,23 @@ function scanHatches(text: string): RawHatch[] {
             const bulge = Math.tan((sweep * Math.PI) / 180 / 4);
             const rev: boolean = !!cur && dist(s, cur) > 1e-6 && dist(e, cur) < 1e-6;
             if (rev) { verts.push({ p: e, bulge: -bulge }); cur = s; } else { verts.push({ p: s, bulge }); cur = e; }
-          } else { // spline: no se soporta; se resincroniza en el siguiente lazo
+          } else if (type === 4) { // spline: se evalúa y se aproxima con segmentos
+            const deg = parseInt(ps[j++]?.[1] ?? '3', 10);
+            const rational = ps[j++]?.[1] === '1'; j++; // 73 racional, 74 periódica
+            const nk = parseInt(ps[j++]?.[1] ?? '0', 10), nc = parseInt(ps[j++]?.[1] ?? '0', 10);
+            const kn: number[] = [], ct: Pt2[] = [], wt: number[] = [];
+            for (let q = 0; q < nk && ps[j]?.[0] === 40; q++) kn.push(num(j++));
+            for (let q = 0; q < nc && ps[j]?.[0] === 10; q++) { ct.push([num(j), num(j + 1)]); j += 2; if (ps[j]?.[0] === 42) wt.push(num(j++)); }
+            if (k < ne - 1 || ps[j]?.[0] === 97) { // puntos de ajuste y tangentes (R2010+); el 97 del final del lazo son los objetos de origen (330)
+              if (ps[j]?.[0] === 97 && (ps[j + 1]?.[0] === 11 || (ps[j][1] === '0' && ps[j + 1]?.[0] === 97) || (ps[j][1] === '0' && ps[j + 1]?.[0] === 72))) { j++; while ([11, 21, 12, 22, 13, 23].includes(ps[j]?.[0])) j++; }
+            }
+            let pts = splinePoints(deg, kn, ct, rational ? wt : undefined);
+            if (!pts) { verts = null; while (j < ps.length && ps[j][0] !== 92 && ps[j][0] !== 75 && ps[j][0] !== 0) j++; break; }
+            pts = simplify(pts, 1e-4 * Math.max(...pts.map((p) => dist(p, pts![0])), 1e-9));
+            if (cur && dist(pts[0], cur) > 1e-6 && dist(pts[pts.length - 1], cur) < 1e-6) pts.reverse();
+            for (let q = 0; q < pts.length - 1; q++) verts.push({ p: pts[q] });
+            cur = pts[pts.length - 1];
+          } else { // tipo desconocido: se resincroniza en el siguiente lazo
             verts = null;
             while (j < ps.length && ps[j][0] !== 92 && ps[j][0] !== 75 && ps[j][0] !== 0) j++;
             break;
@@ -711,6 +776,22 @@ function deBoor(deg: number, knots: number[], ctrl: Pt2[], t: number): Pt2 {
   return d[deg];
 }
 
+/** Muestrea una B-spline (racional si hay pesos) o null si faltan nudos. */
+function splinePoints(deg: number, knots: number[], ctrl: Pt2[], weights?: number[]): Pt2[] | null {
+  if (ctrl.length < deg + 1 || knots.length !== ctrl.length + deg + 1) return null;
+  const w = weights?.length === ctrl.length && weights.some((v) => Math.abs(v - weights[0]) > 1e-12) && weights.every((v) => v > 0) ? weights : null;
+  const t0 = knots[deg], t1 = knots[ctrl.length];
+  const N = Math.min(4000, Math.max(8, (ctrl.length - deg) * (w ? 48 : 16)));
+  const wx = w ? ctrl.map((p, i): Pt2 => [p[0] * w[i], p[1] * w[i]]) : ctrl, ww = w ? w.map((v): Pt2 => [v, 0]) : null;
+  const at = (t: number): Pt2 => { const p = deBoor(deg, knots, wx, t); if (!ww) return p; const d = deBoor(deg, knots, ww, t)[0] || 1; return [p[0] / d, p[1] / d]; };
+  const pts: Pt2[] = [];
+  for (let i = 0; i <= N; i++) pts.push(at(i === N ? t1 - (t1 - t0) * 1e-12 : t0 + ((t1 - t0) * i) / N));
+  // los extremos exactos solo si los nudos están sujetos (clamped)
+  if (knots[0] === t0) pts[0] = ctrl[0];
+  if (knots[knots.length - 1] === t1) pts[N] = ctrl[ctrl.length - 1];
+  return pts;
+}
+
 const hexOf = (n: number): string => `#${(n & 0xffffff).toString(16).padStart(6, '0')}`;
 
 /**
@@ -801,12 +882,18 @@ export function dxfToDrawing(text: string, opts: DxfImportOptions = {}): DxfImpo
   let sink: Entity[] = out; // entidades que se están produciendo (el dibujo, o un bloque que se está convirtiendo)
   let nextId = 0;
   const explode = !!opts.explodeBlocks;
-  const hatches = scanHatches(text);
+  const pairs = dxfPairs(text);
+  const hatches = scanHatches(pairs);
+  const extras = scanExtras(pairs);
   const blockHatches = new Map<string, RawHatch[]>();
   for (const h of hatches) if (h.block) (blockHatches.get(h.block) ?? blockHatches.set(h.block, []).get(h.block)!).push(h);
   let capped = false;
   const baseMat: Mat | null = factor === 1 ? null : [factor, 0, 0, factor, 0, 0];
   const blocks = dxf.blocks ?? {};
+  for (const x of extras.ents) {
+    if (!x.block) (dxf.entities ??= []).push(x.ent);
+    else if (blocks[x.block]) (blocks[x.block].entities ??= []).push(x.ent);
+  }
 
   interface Ctx { m: Mat | null; layer?: string; color?: DrawingColor; depth: number; inBlock: boolean }
   const sim = (m: Mat): { s: number; theta: number; mirrored: boolean } | null => {
@@ -886,14 +973,15 @@ export function dxfToDrawing(text: string, opts: DxfImportOptions = {}): DxfImpo
 
   const P = (p: Pt | undefined): Pt2 => [p?.x ?? 0, p?.y ?? 0];
   /** Espejo X del OCS cuando la normal de extrusión es -Z. */
-  const flipsX = (ent: Ent): boolean => (ent.extrusionDirection?.z ?? ent.extrusionDirectionZ ?? 1) < 0;
+  const flipsX = (ent: Ent): boolean => (ent.extrusionDirection?.z ?? ent.extrusionDirectionZ ?? (extras.flipped.has(ent.handle ?? '') ? -1 : 1)) < 0;
   const mirrorEnt = (e: Entity, ent: Ent): Entity => {
     if (!flipsX(ent)) return e;
     switch (e.type) {
-      case 'line': return { ...e, a: [-e.a[0], e.a[1]], b: [-e.b[0], e.b[1]] };
+      // LINE va siempre en coordenadas del mundo: su normal no la refleja
       case 'poly': return { ...e, pts: e.pts.map((v) => ({ p: [-v.p[0], v.p[1]] as Pt2, ...(v.bulge ? { bulge: -v.bulge } : {}) })) };
       case 'circle': return { ...e, c: [-e.c[0], e.c[1]] };
       case 'arc': return { ...e, c: [-e.c[0], e.c[1]], a0: norm360(180 - e.a1), a1: norm360(180 - e.a0) } as ArcEntity;
+      case 'text': return { ...e, p: [-e.p[0], e.p[1]], ...(e.rot ? { rot: norm360(-e.rot) } : {}) };
       default: return e;
     }
   };
@@ -908,7 +996,7 @@ export function dxfToDrawing(text: string, opts: DxfImportOptions = {}): DxfImpo
   const textEnt = (ent: Ent, ctx: Ctx): void => {
     const lines = cleanDxfText(ent.text ?? '');
     if (!lines.length) { bump(omitted, `${ent.type} vacío`); return; }
-    if (ent.type === 'TEXT') {
+    if (ent.type !== 'MTEXT') {
       const h = ent.textHeight || 2.5;
       const halign = ent.halign ?? 0, valign = ent.valign ?? 0;
       const aligned = halign !== 0 || valign !== 0;
@@ -996,12 +1084,12 @@ export function dxfToDrawing(text: string, opts: DxfImportOptions = {}): DxfImpo
         case 'ELLIPSE': {
           bump(imported, type);
           if (!ent.center || !ent.majorAxisEndPoint) break;
-          const c = P(ent.center), M = P(ent.majorAxisEndPoint), ratio = ent.axisRatio ?? 1;
-          const a = Math.hypot(M[0], M[1]), b = a * ratio;
+          const c = P(ent.center), M = P(ent.majorAxisEndPoint), ratio = (ent.axisRatio ?? 1) * (flipsX(ent) ? -1 : 1); // con normal -Z el eje menor se invierte
+          const a = Math.hypot(M[0], M[1]), b = Math.abs(a * ratio);
           let t0 = ent.startAngle ?? 0, t1 = ent.endAngle ?? Math.PI * 2;
           while (t1 <= t0) t1 += Math.PI * 2;
           const full = Math.abs(t1 - t0 - Math.PI * 2) < 1e-6;
-          if (Math.abs(ratio - 1) < 1e-9) { // círculo disfrazado de elipse
+          if (Math.abs(ratio - 1) < 1e-9 || (full && Math.abs(ratio + 1) < 1e-9)) { // círculo disfrazado de elipse
             const rot = (Math.atan2(M[1], M[0]) * 180) / Math.PI;
             if (full) emit({ type: 'circle', id: '', layer: '', c, r: a }, ent, ctx);
             else emit({ type: 'arc', id: '', layer: '', c, r: a, a0: norm360(rot + (t0 * 180) / Math.PI), a1: norm360(rot + (t1 * 180) / Math.PI) }, ent, ctx);
@@ -1023,14 +1111,9 @@ export function dxfToDrawing(text: string, opts: DxfImportOptions = {}): DxfImpo
           const ctrl = (ent.controlPoints ?? []).map(P);
           let pts: Pt2[] = [];
           const deg = ent.degreeOfSplineCurve ?? 3, knots = ent.knotValues ?? [];
-          if (ctrl.length >= deg + 1 && knots.length === ctrl.length + deg + 1) {
-            const t0 = knots[deg], t1 = knots[ctrl.length];
-            const N = Math.min(4000, Math.max(8, (ctrl.length - deg) * 16));
-            for (let i = 0; i <= N; i++) pts.push(deBoor(deg, knots, ctrl, i === N ? t1 - (t1 - t0) * 1e-12 : t0 + ((t1 - t0) * i) / N));
-            pts[N] = ctrl[ctrl.length - 1]; pts[0] = ctrl[0];
-            pts = simplify(pts, tol / (baseMat ? factor : 1));
-            if (ent.rational) warnOnce('rational', 'Hay splines racionales: se ignoraron los pesos al aproximarlas.');
-          } else if (ent.fitPoints && ent.fitPoints.length >= 2) {
+          const evaluated = splinePoints(deg, knots, ctrl, extras.weights.get(ent.handle ?? ''));
+          if (evaluated) pts = simplify(evaluated, tol / (baseMat ? factor : 1));
+          else if (ent.fitPoints && ent.fitPoints.length >= 2) {
             pts = ent.fitPoints.map(P);
             warnOnce('fit', 'Algunas splines solo traían puntos de ajuste: se unieron con segmentos rectos.');
           } else if (ctrl.length >= 2) {
@@ -1042,7 +1125,8 @@ export function dxfToDrawing(text: string, opts: DxfImportOptions = {}): DxfImpo
           warnOnce('spline', `Las splines se aproximaron con polilíneas (tolerancia ${tol} mm).`);
           break;
         }
-        case 'TEXT': case 'MTEXT': textEnt(ent, ctx); bump(imported, type); break;
+        case 'LEADER': approxPoly((ent.vertices ?? []).map(P), false, ent, ctx); bump(imported, type); break;
+        case 'TEXT': case 'MTEXT': case 'ATTRIB': textEnt(ent, ctx); bump(imported, type); break;
         case 'SOLID': case '3DFACE': {
           const q = (ent.points ?? []).map(P);
           if (q.length >= 3) {
@@ -1095,7 +1179,7 @@ export function dxfToDrawing(text: string, opts: DxfImportOptions = {}): DxfImpo
             // p' = pos + R(rot)·(S·(p - base) + offset de matriz)
             const local: Mat = [sx, 0, 0, sy, -base.x * sx + ox, -base.y * sy + oy];
             const rotm: Mat = [cs, sn, -sn, cs, pos.x, pos.y];
-            const mm = mmul(rotm, local);
+            const mm = flipsX(ent) ? mmul([-1, 0, 0, 1, 0, 0], mmul(rotm, local)) : mmul(rotm, local);
             const nctx: Ctx = { m: ctx.m ? mmul(ctx.m, mm) : mm, depth: ctx.depth + 1, inBlock: true, layer: insertLayer, ...(color !== undefined ? { color } : {}) };
             walk(blk.entities, nctx);
             for (const r of blockHatches.get(ent.name ?? '') ?? []) hatchEnt(r, nctx);
@@ -1128,19 +1212,21 @@ export function dxfToDrawing(text: string, opts: DxfImportOptions = {}): DxfImpo
     const name = ent.name ?? '';
     const mine = blockFor(name);
     if (!mine) return;
-    const sx = ent.xScale ?? 1, sy = ent.yScale ?? 1;
+    // con normal -Z el bloque se ve por detrás: espejo en X del punto, del giro y de la escala
+    const back = flipsX(ent);
+    const sx = (ent.xScale ?? 1) * (back ? -1 : 1), sy = ent.yScale ?? 1;
     if (!sx || !sy) { bump(omitted, 'INSERT con escala 0'); return; }
-    const e: InsertEntity = { type: 'insert', id: '', layer: '', block: mine, p: P(ent.position) };
+    const e: InsertEntity = { type: 'insert', id: '', layer: '', block: mine, p: back ? [-P(ent.position)[0], P(ent.position)[1]] : P(ent.position) };
     if (sx !== 1) e.sx = sx;
     if (sy !== 1) e.sy = sy;
-    if (ent.rotation) e.rot = norm360(ent.rotation);
+    if (ent.rotation) e.rot = norm360(back ? -ent.rotation : ent.rotation);
     const cols = Math.max(1, ent.columnCount ?? 1), rows = Math.max(1, ent.rowCount ?? 1);
     if (cols > 1 || rows > 1) {
       const c = Math.min(cols, 1000), r = Math.min(rows, Math.max(1, Math.floor(10000 / c)));
       if (c < cols || r < rows) warnOnce('array', 'Un INSERT en matriz era mayor de 10 000 copias; se recortó.');
       if (c > 1) e.cols = c;
       if (r > 1) e.rows = r;
-      e.dx = ent.columnSpacing ?? 0; e.dy = ent.rowSpacing ?? 0;
+      e.dx = (ent.columnSpacing ?? 0) * (back ? -1 : 1); e.dy = ent.rowSpacing ?? 0;
     }
     emit(e, ent, ctx);
   };

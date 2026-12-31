@@ -1,18 +1,42 @@
-# Contribuciones
+# Contribuir a MuebleCAD
 
-Este proyecto **no acepta contribuciones externas**: no se atienden issues, pull requests ni propuestas de cambios, y los que lleguen se cerrarán sin respuesta.
+Gracias por querer ayudar. Las contribuciones se aceptan bajo la licencia del proyecto, GPL-3.0-or-later.
 
-El código se publica bajo la licencia MIT (ver `LICENSE`), así que puedes **bifurcarlo (fork)**, modificarlo y usarlo libremente según los términos de esa licencia.
+## Levantar el proyecto
 
-## Levantar el proyecto (para uso propio o tu propia bifurcación)
-
-Requisitos: Node.js 20 o superior y Git.
+Requisitos: Node.js 22.12 o superior y Git.
 
 ```bash
 npm install
 npm run dev        # servidor de desarrollo en http://localhost:5173
-npm run typecheck  # tsc --noEmit
+```
+
+En Windows con PowerShell usa `npm.cmd` si `npm` está bloqueado.
+
+## Datos de desarrollo
+
+Por omisión los datos van a `data/` (ignorada por git). Para usar otra carpeta define `MUEBLECAD_DATA`:
+
+```bash
+MUEBLECAD_DATA="$HOME/Documents/MuebleCAD" npm run dev
+```
+
+Nunca subas `data/`, respaldos, planos personales ni capturas con datos privados.
+
+## Pruebas y tipos
+
+Antes de abrir un pull request deben pasar:
+
+```bash
+npm run typecheck   # tsc --noEmit
 npm test
 ```
 
-En Windows con PowerShell usa `npm.cmd` si `npm` está bloqueado. Por omisión los datos van a `data/` (ignorada por git); define `MUEBLECAD_DATA` para usar otra carpeta.
+Si cambias el núcleo (`src/core`) o el servidor MCP (`server/`), agrega o ajusta pruebas `*.test.ts`. Los cambios en `server/*.cjs` requieren reiniciar el servidor.
+
+## Estilo
+
+- TypeScript, módulos ES, sangría de 2 espacios (ver `.editorconfig`).
+- Medidas en mm; X ancho, Y alto, Z fondo.
+- Interfaz, comentarios y mensajes de commit en español.
+- Cambios pequeños y enfocados; un tema por pull request.

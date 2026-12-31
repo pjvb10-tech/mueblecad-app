@@ -16,8 +16,11 @@ export interface Outline {
 /** Contorno de la pieza en su plano (u, v), en sentido antihorario. */
 export function outline(size: Vec3, shape?: PartShape): Outline {
   const { u, v } = panelAxes(size);
-  const L = size[u];
-  const W = size[v];
+  return outlineRect(size[u], size[v], shape);
+}
+
+/** Igual que outline, con el largo (u) y el ancho (v) ya conocidos. */
+export function outlineRect(L: number, W: number, shape?: PartShape): Outline {
   let pts: Pt[] = [[0, 0], [L, 0], [L, W], [0, W]];
   const convex = [true, true, true, true];
 

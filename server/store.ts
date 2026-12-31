@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { validateProjectCut } from '../src/core/cutSettings';
 import { defaultProject, type Project } from '../src/core/types';
 
 /** Por defecto `data/` del proyecto; con MUEBLECAD_DATA se apunta a la carpeta de la app de escritorio. */
@@ -83,6 +84,8 @@ export function createStore(dataDir: string) {
     if (project.views !== undefined && !Array.isArray(project.views)) {
       throw new Error('project.json: views debe ser una lista de vistas guardadas. No se modificó nada; restaura una copia de respaldos/.');
     }
+    const cutError = validateProjectCut(project.cut);
+    if (cutError) throw new Error(`project.json: ${cutError} No se modificó nada; corrige el campo cut o restaura una copia de respaldos/.`);
     return { rev, project };
   }
 

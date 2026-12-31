@@ -20,7 +20,7 @@ const brief = (r: ToolResult | string) => {
  * Si el manejador lanza una excepción, el agente recibe el mensaje como error (isError) y no se escribe nada.
  */
 export function toolKit(server: McpServer, onCall?: (call: ToolCall) => void) {
-  const define = <S extends ZodRawShape>(mode: 'read' | 'write' | 'files', name: string, description: string, shape: S, fn: (args: z.objectOutputType<S, z.ZodTypeAny>) => unknown | Promise<unknown>) => {
+  const define = <S extends ZodRawShape>(mode: 'read' | 'write' | 'files', name: string, description: string, shape: S, fn: (args: z.infer<z.ZodObject<S>>) => unknown | Promise<unknown>) => {
     const tag = mode === 'read' ? '[SOLO LECTURA / READ-ONLY]' : mode === 'write' ? '[ESCRIBE / WRITES project.json]' : '[ESCRIBE ARCHIVOS / WRITES FILES]';
     server.registerTool(
       name,
@@ -29,7 +29,7 @@ export function toolKit(server: McpServer, onCall?: (call: ToolCall) => void) {
         inputSchema: shape,
         annotations: { readOnlyHint: mode === 'read', destructiveHint: false, openWorldHint: false },
       },
-      (async (args: z.objectOutputType<S, z.ZodTypeAny>) => {
+      (async (args: z.infer<z.ZodObject<S>>) => {
         let out: ToolResult;
         try {
           const r = await fn(args);
@@ -44,11 +44,11 @@ export function toolKit(server: McpServer, onCall?: (call: ToolCall) => void) {
   };
   return {
     /** Herramienta que no modifica nada. */
-    read: <S extends ZodRawShape>(name: string, description: string, shape: S, fn: (args: z.objectOutputType<S, z.ZodTypeAny>) => unknown | Promise<unknown>) => define('read', name, description, shape, fn),
+    read: <S extends ZodRawShape>(name: string, description: string, shape: S, fn: (args: z.infer<z.ZodObject<S>>) => unknown | Promise<unknown>) => define('read', name, description, shape, fn),
     /** Herramienta que modifica project.json (con copia de respaldo y escritura atómica). */
-    write: <S extends ZodRawShape>(name: string, description: string, shape: S, fn: (args: z.objectOutputType<S, z.ZodTypeAny>) => unknown | Promise<unknown>) => define('write', name, description, shape, fn),
+    write: <S extends ZodRawShape>(name: string, description: string, shape: S, fn: (args: z.infer<z.ZodObject<S>>) => unknown | Promise<unknown>) => define('write', name, description, shape, fn),
     /** Herramienta que escribe otros archivos (catálogo de texturas, exportaciones). */
-    files: <S extends ZodRawShape>(name: string, description: string, shape: S, fn: (args: z.objectOutputType<S, z.ZodTypeAny>) => unknown | Promise<unknown>) => define('files', name, description, shape, fn),
+    files: <S extends ZodRawShape>(name: string, description: string, shape: S, fn: (args: z.infer<z.ZodObject<S>>) => unknown | Promise<unknown>) => define('files', name, description, shape, fn),
   };
 }
 export type Kit = ReturnType<typeof toolKit>;

@@ -95,7 +95,15 @@
     @keyframes agentPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(34,197,94,.7); } 50% { box-shadow: 0 0 0 6px rgba(34,197,94,0); } }
     #agentLog { display: none; max-height: 190px; overflow: auto; padding: 0 12px 8px; border-top: 1px solid #374151; }
     #agentLog div { padding: 3px 0; border-bottom: 1px solid #1f2937; } #agentLog .rd { color: #6b7280; } #agentLog .err { color: #fca5a5; } #agentLog time { color: #9ca3af; } #agentLog b { color: #e5e7eb; }
-    #mcpCode, #mcpJson { background: #f3f5f8; border: 1px solid var(--line); border-radius: 6px; padding: 8px; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 4px 0 6px; max-height: 160px; overflow: auto; }
+    #dlgConnect pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 4px 0 6px; max-height: 200px; overflow: auto; }
+    #dlgConnect code { word-break: break-all; } #dlgConnect p { margin: 6px 0; } #dlgConnect [hidden] { display: none !important; }
+    #mcpHttpBox { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin: 12px 0; }
+    #mcpHttpBox h4 { margin: 0; } .mcp-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; } .mcp-line .grow { flex: 1; min-width: 180px; }
+    #mcpPort { width: 90px; } #mcpAuto { width: auto; } #mcpError { margin-top: 8px; color: var(--danger); }
+    #mcpState::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #9ca3af; margin-right: 7px; }
+    #mcpState[data-state=on]::before, #connect.mcp-on::before { background: #16a34a; } #mcpState[data-state=error]::before { background: var(--danger); } #mcpState[data-state=starting]::before { background: #d97706; }
+    #connect.mcp-on::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+    #mcpTabs { flex-wrap: wrap; margin: 12px 0 8px; } .mcp-block { margin-bottom: 14px; }
     .hint { position: absolute; bottom: 12px; left: 12px; color: var(--muted); font-size: 12px; background: rgba(255,255,255,.88); padding: 4px 10px; border-radius: 6px; max-width: 60%; }
     #info { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); background: #111827; color: #fff; padding: 6px 14px; border-radius: 8px; font-size: 13px; display: none; }
     .overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
@@ -108,7 +116,7 @@
     dialog h4 { margin: 12px 0 4px; }
     .lbl.measure { background: #e11d48; color: #fff; border-color: #e11d48; }
 
-    .panel { position: absolute; inset: 0; overflow: auto; padding: 24px 32px; background: var(--bg); display: none; }
+    .panel { position: absolute; z-index: 1; /* por encima de los rótulos del 3D */ inset: 0; overflow: auto; padding: 24px 32px; background: var(--bg); display: none; }
     .panel h2 { font-size: 16px; margin: 24px 0 10px; } .panel h2:first-child { margin-top: 0; }
     .bar { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; margin-bottom: 8px; }
     .bar label { font-size: 12px; color: var(--muted); } .bar input { width: 110px; }
@@ -177,9 +185,10 @@
     <button id="ids" style="display:none">Identificadores</button>
     <button id="room">Espacio</button>
     <button id="exportView" title="Exportar la vista 3D, el dibujo 2D o los planos como imagen (PNG/JPG/SVG) o PDF; guardar y restaurar vistas">Exportar vista</button>
-    <button id="connect" title="Conectar un agente de IA (Claude) con MuebleCAD: copia el comando MCP con las rutas de esta instalación">Conectar Claude</button>
+    <button id="connect" title="Conectar un agente de IA (Claude, Gemini, Codex, VS Code…) con MuebleCAD">Conectar agente</button>
     <button id="addPart">+ Pieza</button>
-    <button id="importMesh" title="Importar un modelo 3D (OBJ, STL, glTF/GLB) exportado desde SketchUp u otro programa">Importar 3D</button>
+    <button id="importMesh" title="Importar planos (DWG, DXF, PDF, SVG, PLT) y modelos 3D (STEP, SKP, DAE, OBJ, FBX, IFC…)">Importar…</button>
+    <button id="exportModel" title="Exportar el modelo 3D para otros programas: STEP, COLLADA, OBJ, GLB, 3MF y STL">Exportar 3D</button>
     <button id="addCabinet" class="primary">+ Agregar mueble</button>
   </header>
   <datalist id="layerList"></datalist>
@@ -253,18 +262,29 @@
     </form>
   </dialog>
 
-  <dialog id="dlgConnect" class="wide">
+  <dialog id="dlgConnect" class="wide" data-live="1">
     <form method="dialog">
-      <h3>Conectar con Claude (MCP)</h3>
-      <p>Para que un agente (Claude Code, Claude Desktop...) cree y edite muebles en este proyecto mientras tú lo ves en vivo. No hace falta instalar Node ni tener el código. Datos: <code id="mcpData"></code></p>
-      <h4>Claude Code: pega esto en una terminal</h4>
-      <pre id="mcpCode"></pre>
-      <button type="button" data-copy="mcpCode">Copiar</button>
-      <h4>Otros clientes (Claude Desktop, .mcp.json): configuración JSON</h4>
-      <pre id="mcpJson"></pre>
-      <button type="button" data-copy="mcpJson">Copiar</button>
-      <p>Abre una sesión nueva del agente después de registrarlo y comprueba con <code>/mcp</code> que "mueblecad" aparece conectado.</p>
-      <div style="text-align:right"><button value="cancel">Cerrar</button></div>
+      <h3>Conectar agente</h3>
+      <p>Un agente de IA puede crear y editar muebles en tu proyecto mientras lo ves en vivo. Elige tu programa y copia su configuración. Datos: <code id="mcpData"></code></p>
+      <div class="tabs" id="mcpTabs"></div>
+      <div id="mcpPanel"></div>
+      <div id="mcpHttpBox" hidden>
+        <h4>Conexión local (HTTP)</h4>
+        <p class="note">Solo hace falta para los clientes que se conectan a una dirección. Solo acepta programas de este computador que tengan el token.</p>
+        <div class="mcp-line"><span id="mcpState" class="grow" role="status"></span><button type="button" id="mcpToggle">Activar</button></div>
+        <div id="mcpError" role="alert" hidden></div>
+        <div class="mcp-line" id="mcpUrlRow"><span>Dirección</span><code id="mcpUrl"></code></div>
+        <div class="mcp-line"><label for="mcpPort">Puerto</label><input id="mcpPort" type="number" min="1024" max="65535" /><button type="button" id="mcpPortSave">Cambiar puerto</button>
+          <label><input id="mcpAuto" type="checkbox" /> Activar al abrir MuebleCAD</label></div>
+        <div class="mcp-line" id="mcpTokenRow"><span>Token</span><code>••••••••</code></div>
+      </div>
+      <h4>Prueba a pedirle</h4>
+      <ul>
+        <li>«Haz un estante de 80 cm de ancho, 180 de alto y 30 de fondo con cuatro repisas.»</li>
+        <li>«Muéstrame la lista de cortes y cuántas planchas necesito.»</li>
+        <li>«Cambia el ancho del estante a 90 cm y dime cómo queda el presupuesto.»</li>
+      </ul>
+      <div class="actions"><button value="cancel">Cerrar</button></div>
     </form>
   </dialog>
 
@@ -288,7 +308,7 @@
   <dialog id="dlgPlan" class="wide">
     <form method="dialog" id="planForm">
       <h3>Plano de CAD (DXF / DWG)</h3>
-      <p class="note">Carga el plano de AutoCAD guardado como DXF, o un .dwg (se convierte con LibreDWG si lo tienes instalado). Se dibuja sobre el piso, los muebles se pegan a sus esquinas y puedes marcar el espacio con el mouse para tomar sus medidas.</p>
+      <p class="note">Carga el plano de AutoCAD guardado como DXF, o directamente el .dwg. Se dibuja sobre el piso, los muebles se pegan a sus esquinas y puedes marcar el espacio con el mouse para tomar sus medidas.</p>
       <div class="tools">
         <label class="filebtn">Elegir plano .dxf / .dwg… <input id="plFile" type="file" accept=".dxf,.dwg" /></label>
         <span class="note" id="plInfo"></span>

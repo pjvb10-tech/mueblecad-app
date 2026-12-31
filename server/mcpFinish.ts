@@ -9,7 +9,7 @@ import { estimateTiles, resolveTileSpec, roomTileRegions } from '../src/core/til
 import { effectiveFinishes } from '../src/core/finish';
 
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Debe ser #rrggbb');
-const veta = z.union([z.literal(0), z.literal(90)]);
+const veta = z.literal([0, 90]);
 const patron = z.enum(['recto', 'trabado']);
 const room = z.string().regex(/^H\d{1,3}$/, 'Clave de habitación como H5').describe('Clave de la habitación (H1, H2…; ver list_rooms)');
 

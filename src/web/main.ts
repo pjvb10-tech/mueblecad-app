@@ -2,12 +2,14 @@ import { defaultHardware, defaultProject, type CabinetSpec, type Material, type 
 import { addCabinet, groupOf, layerOf, nextId, rebuildCabinet } from '../core/furniture';
 import { cutList, cutPiece, isShaped, nest, rebateText, type NestingResult } from '../core/nesting';
 import { applyAutoEdges, edgeMeters } from '../core/edges';
-import { applyAutoHardware, budget } from '../core/budget';
+import { applyAutoHardware, budget, sheetGroups } from '../core/budget';
 import { fitToRoom, type FitMode } from '../core/layout';
-import { DEFAULT_GCODE, placedPiece, type GcodeOptions } from '../core/export';
+import { DEFAULT_GCODE, gcodeWarnings, placedPiece, type GcodeOptions } from '../core/export';
 import { openingConflicts } from '../core/clearance';
 import { describeSolid, isRotated, isSolid, partBounds, validatePart } from '../core/solids';
 import { livePaused } from './livePause';
+import { dialogClosed, onAnyDialogClosed } from './dialogClose';
+import { setupConnectDialog } from './connectDialog';
 import { setupPlanDialog } from './planDialog';
 import { refreshElevButton, setupElevations } from './elevDialog';
 import { refreshIdsButton, setupIds } from './idDialog';
@@ -22,8 +24,11 @@ import { setupDrawings } from './drawingUi';
 import { setupDrawingTools } from './drawingTools2d';
 import { setupDrawingIo } from './drawingIo';
 import { setupHatchBlocks } from './hatchBlocksUi';
-import { setupMeshImport } from './meshImportDialog';
+import { setupImport } from './importDialog';
+import { setupExportModel } from './exportModelDialog';
 import { setupExport } from './exportDialog';
+import { setupCutSettings } from './cutSettingsUi';
+import { setupCutExport } from './cutExportUi';
 import { McadError, mcadFileName, parseMcad, serializeMcad } from '../core/mcad';
 
 type Tab = 'd3' | 'plans' | 'cuts' | 'budget' | 'labels';
@@ -71,7 +76,7 @@ function adopt(p: Project) {
 }
 
 async function load() {
-  const r = await (await fetch('/api/project')).json();
+  const r = await (await fetch('/api/project', { cache: 'no-store' })).json();
   rev = r.rev;
   adopt(r.project ?? defaultProject());
   await fin.loadCatalog();
@@ -87,7 +92,7 @@ async function save(reapply?: () => void): Promise<void> {
   saving++;
   try {
     for (let attempt = 0; ; attempt++) {
-      const res = await fetch('/api/project', { method: 'PUT', headers: { 'x-rev': String(rev) }, body: JSON.stringify(project) });
+      const res = await fetch('/api/project', { method: 'PUT', cache: 'no-store' /* sin esto Chromium puede enviar dos veces el PUT si hay un GET de la misma dirección en curso */, headers: { 'x-rev': String(rev) }, body: JSON.stringify(project) });
       const r = await res.json();
       if (res.status !== 409) { rev = r.rev; break; }
       const old = project;
@@ -118,7 +123,7 @@ function redo() {
 // El agente (MCP) escribe el mismo archivo: se recarga cuando cambia, y ese cambio también se puede deshacer.
 async function pullExternal() {
   if (saving) return;
-  const r = await (await fetch('/api/project')).json();
+  const r = await (await fetch('/api/project', { cache: 'no-store' })).json();
   if (saving || !r.project || r.rev === rev) return;
   rev = r.rev;
   const old = project;
@@ -194,10 +199,13 @@ const paused = () => {
   const focus = el instanceof HTMLElement && el.classList.contains('d2-cmdin') ? 'cmd' : el instanceof HTMLInputElement || el instanceof HTMLSelectElement ? 'field' : 'other';
   return livePaused({ dialogs, focus, inLiveDialog: !!(el instanceof HTMLElement && el.closest('dialog[data-live="1"]')) });
 };
+const connectDialog = setupConnectDialog();
 if (typeof EventSource !== 'undefined') {
-  new EventSource('/api/events').onmessage = () => { void pullActivity(); if (!paused()) void pullExternal(); };
-  // lo pendiente de un diálogo del proyecto se aplica en cuanto se cierra (los eventos «close» no burbujean: captura)
-  document.addEventListener('close', () => { setTimeout(() => { if (!paused()) void pullExternal(); }, 0); }, true);
+  const events = new EventSource('/api/events');
+  events.addEventListener('mcp-http', connectDialog.onServerEvent);
+  events.onmessage = () => { void pullActivity(); if (!paused()) void pullExternal(); };
+  // lo pendiente de un diálogo del proyecto se aplica en cuanto se cierra (también con la ventana oculta: ver dialogClose.ts)
+  onAnyDialogClosed(() => { if (!paused()) void pullExternal(); });
 }
 // El agente también puede agregar texturas a la biblioteca (texturas/catalogo.json): se recarga el catálogo si cambió.
 let catalogSig = '';
@@ -342,9 +350,10 @@ function renderInspector() {
       <div class="wide"><label>Material</label><select data-k="pmat">${mats}</select></div></div>
       <h4>Giro (grados, alrededor del centro; orden X, Y, Z)</h4>
       <div class="grid">${field('Giro X', 'rtx', part.rotX ?? 0)}${field('Giro Y', 'rty', part.rotY ?? 0)}${field('Giro Z', 'rtz', part.rotZ ?? 0)}</div>
-      ${solid ? `<div class="note">Forma sólida: ${esc(describeSolid(part))}. No entra al despiece de planchas (las medidas son su caja envolvente; edita el resto con el agente MCP o en project.json).${rotInfo}</div>` : `<div class="note">Se corta de ${fmtMm(c.length)} × ${fmtMm(c.width)} mm, espesor ${fmtMm(c.thickness)} mm. Tapacanto: ${edgeMeters(part).toFixed(2)} m. ${esc(rebateText(part))}${rotInfo}</div>
+      ${solid ? `<div class="note">Forma sólida: ${esc(describeSolid(part))}. No entra al despiece de planchas (las medidas son su caja envolvente; edita el resto con el agente MCP o en project.json).${rotInfo}</div>` : `<div class="note">Medida terminada: ${fmtMm(c.length)} × ${fmtMm(c.width)} mm, espesor ${fmtMm(c.thickness)} mm. Tapacanto: ${edgeMeters(part).toFixed(2)} m. ${esc(rebateText(part))}${rotInfo}</div>
       <h4>Tapacanto</h4>
       <div class="grid g2">${select('edL', qty3, e.largo, 'Lados largos')}${select('edA', qty3, e.ancho, 'Lados cortos')}</div>
+      ${cutUi.partFields(part)}
       <h4>Forma (medidas sobre la pieza: largo × ancho)</h4>
       <div class="grid g2">${field('Esquinas redondeadas (radio mm)', 'rad', sh.radius ?? 0)}</div>
       <div class="grid g4">${field('Muesca ancho', 'nw', n?.w ?? 0)}${field('Muesca alto', 'nh', n?.h ?? 0)}
@@ -513,7 +522,9 @@ async function exportPdf() {
 const edgeText = (e: { largo: number; ancho: number }) => (e.largo || e.ancho ? `${e.largo} largos · ${e.ancho} cortos` : '—');
 
 function renderCuts(result: NestingResult) {
-  const rows = cutList(project).map((r) => `<tr><td>${r.qty}</td><td><b>${fmtMm(r.length)} × ${fmtMm(r.width)}</b> × ${fmtMm(r.thickness)}</td>
+  const list = cutList(project);
+  const twoSizes = list.some((r) => r.cutLength !== undefined); // hay piezas cuya medida de corte difiere de la terminada
+  const rows = list.map((r) => `<tr><td>${r.qty}</td><td class="nowrap"><b>${fmtMm(r.length)} × ${fmtMm(r.width)}</b> × ${fmtMm(r.thickness)}</td>${twoSizes ? `<td class="nowrap"><b>${fmtMm(r.cutLength ?? r.length)} × ${fmtMm(r.cutWidth ?? r.width)}</b></td>` : ''}
     <td>${esc(matName(r.material))}</td><td>${edgeText(r.edges)}</td>
     <td>${r.shaped ? '<span class="tag">con forma</span> ' : ''}${esc(r.rebates)}</td><td class="muted">${esc(r.names.join(', '))}</td></tr>`).join('');
   const sheets = result.sheets.map((s) => {
@@ -524,10 +535,10 @@ function renderCuts(result: NestingResult) {
       const pt = ([x, y]: [number, number]) => `${x},${sheetH - y}`;
       const d = [placed.outer, ...placed.holes].map((ring) => 'M' + ring.map(pt).join('L') + 'Z').join(' ');
       const reb = placed.rebates.map((r) => `<line x1="${r.a[0]}" y1="${sheetH - r.a[1]}" x2="${r.b[0]}" y2="${sheetH - r.b[1]}" stroke="#ea580c" stroke-opacity="0.55" stroke-width="${Math.max(r.width, 5)}" />`).join('');
-      const fs = Math.min(60, pl.w / 7, pl.h / 3);
+      const fs = Math.min(60, pl.w / Math.max(7, pl.name.length * 0.55), pl.h / 3); // que el nombre quepa en la pieza
       return `<path d="${d}" fill="${s.material.color}" fill-rule="evenodd" stroke="#374151" stroke-width="3" />${reb}
         <text x="${pl.x + pl.w / 2}" y="${pl.y + pl.h / 2}" font-size="${fs}" text-anchor="middle" fill="#111827">${esc(pl.name)}</text>
-        <text x="${pl.x + pl.w / 2}" y="${pl.y + pl.h / 2 + fs * 1.1}" font-size="${fs * 0.85}" text-anchor="middle" fill="#374151">${fmtMm(pl.w, 0, 1)} × ${fmtMm(pl.h, 0, 1)}${pl.rotated ? ' ↻' : ''}</text>`;
+        <text x="${pl.x + pl.w / 2}" y="${pl.y + pl.h / 2 + fs * 1.1}" font-size="${fs * 0.85}" text-anchor="middle" fill="#374151">${fmtMm(pl.w)} × ${fmtMm(pl.h)}${pl.rotated ? ' ↻' : ''}</text>`;
     }).join('');
     const cuts = s.cuts.map((c) => {
       const [x1, y1, x2, y2] = c.orientation === 'h' ? [c.from, c.pos, c.to, c.pos] : [c.pos, c.from, c.pos, c.to];
@@ -535,30 +546,32 @@ function renderCuts(result: NestingResult) {
       return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#dc2626" stroke-width="3" stroke-dasharray="14 10" />
         <circle cx="${cx}" cy="${cy}" r="22" fill="#dc2626" /><text x="${cx}" y="${cy + 9}" font-size="26" text-anchor="middle" fill="#fff" font-weight="700">${c.n}</text>`;
     }).join('');
-    return `<div class="sheet"><b>${esc(s.material.name)}</b> · plancha ${s.index} · aprovechamiento ${(s.efficiency * 100).toFixed(0)}% · ${s.cuts.length} cortes
-      <svg viewBox="-10 -10 ${sheetW + 20} ${sheetH + 20}"><rect width="${sheetW}" height="${sheetH}" fill="none" stroke="#9ca3af" stroke-width="5" />${shapes}${cuts}</svg></div>`;
+    return `<div class="sheet"><b>${esc(s.material.name)}</b> · ${s.stock?.offcut ? 'retazo' : 'plancha'} ${s.index}${cutUi.sheetTitle(s)} · aprovechamiento ${(s.efficiency * 100).toFixed(0)}% · ${s.cuts.length} cortes
+      <svg viewBox="-10 -10 ${sheetW + 20} ${sheetH + 20}"><rect width="${sheetW}" height="${sheetH}" fill="none" stroke="#9ca3af" stroke-width="5" />${cutUi.sheetSvg(s)}${shapes}${cuts}</svg></div>`;
   }).join('');
-  const totals = new Map<string, number>();
-  result.sheets.forEach((s) => totals.set(s.material.name, (totals.get(s.material.name) ?? 0) + 1));
+
   const meters = project.parts.reduce((s, p) => s + edgeMeters(p), 0);
-  const cards = [...totals].map(([n, c]) => `<div class="card"><b>${c}</b><span>${esc(n)}</span></div>`).join('') +
+  const cards = sheetGroups(project, result).map((g) => `<div class="card"><b>${g.qty}</b><span>${esc(g.label)}</span></div>`).join('') +
     (meters ? `<div class="card"><b>${meters.toFixed(1)} m</b><span>Tapacanto</span></div>` : '');
   $('cuts').innerHTML = `
     <div class="bar noprint">
       <label>Grosor del corte (mm)<input id="kerf" type="number" min="0" step="0.5" value="${project.kerf}" /></label>
       <button id="autoEdges">Tapacanto automático a todo</button>
       <div class="spacer"></div>
-      <button id="csv">CSV</button><button id="dxf">DXF</button><button id="nc">G-code CNC</button><button id="print">Guardar PDF</button>
+      <button id="cutExport" class="primary">Exportar para tienda/taller…</button><button id="csv">CSV</button><button id="dxf">DXF</button><button id="nc">G-code CNC</button><button id="print">Guardar PDF</button>
     </div>
+    ${cutUi.panels()}
     <h2>Planchas necesarias</h2>
     <div class="cards">${cards || '<span class="muted">Sin piezas para cortar.</span>'}</div>
-    ${result.warnings.map((w) => `<div class="warn">⚠ ${esc(w)}</div>`).join('')}
+    ${result.warnings.map((w) => `<div class="warn">⚠ ${esc(w)}</div>`).join('')}${cutUi.misfitBox(result)}
+    ${cutUi.lossBox(result)}
     <h2>Lista de cortes</h2>
-    <table><tr><th>Cant.</th><th>Largo × Ancho × Espesor (mm)</th><th>Material</th><th>Tapacanto</th><th>Mecanizado</th><th>Piezas</th></tr>${rows}</table>
-    <h2>Distribución en planchas <span class="muted" style="font-weight:400;font-size:13px">· rojo: cortes de lado a lado, en orden · naranja: rebajes</span></h2>${sheets || '<p class="muted">Sin piezas.</p>'}`;
+    <table><tr><th>Cant.</th><th>${twoSizes ? 'Terminada (mm)' : 'Largo × Ancho × Espesor (mm)'}</th>${twoSizes ? '<th>De corte (mm)</th>' : ''}<th>Material</th><th>Tapacanto</th><th>Mecanizado</th><th>Piezas</th></tr>${rows}</table>
+    <h2>Distribución en planchas <span class="muted" style="font-weight:400;font-size:13px">· rojo: cortes de lado a lado, en orden · naranja: rebajes · verde: sobrante útil</span></h2>${sheets || '<p class="muted">Sin piezas.</p>'}`;
   input('kerf').onchange = () => commit(() => { project.kerf = Math.max(0, num(input('kerf').value)); });
   $('autoEdges').onclick = () => commit(() => { applyAutoEdges(project); });
   $('print').onclick = exportPdf;
+  $('cutExport').onclick = () => void cutExporter.open();
   $('csv').onclick = () => download(`${project.name}-cortes.csv`, piecesCsv(project, result), 'text/csv;charset=utf-8');
   $('dxf').onclick = () => download(`${project.name}-planchas.dxf`, dxf(project, result), 'application/dxf');
   $('nc').onclick = openGcode;
@@ -586,19 +599,18 @@ $('gcodeForm').addEventListener('submit', (e) => {
     passDepth: Math.max(0.5, num(input('gPass').value)), safeZ: Math.max(1, num(input('gSafe').value)), spindle: Math.max(1, num(input('gRpm').value)),
   };
   try { localStorage.setItem(GC_KEY, JSON.stringify(o)); } catch { /* sin almacenamiento */ }
-  download(`${project.name}.nc`, gcode(project, nest(project), o), 'text/plain');
+  const result = nest(project);
+  const warns = gcodeWarnings(result, o.toolDiameter);
+  if (warns.length && !confirm(`${warns.join('\n')}\n\n¿Descargar de todas formas?`)) return;
+  download(`${project.name}.nc`, gcode(project, result, o), 'text/plain');
 });
 
 // --- presupuesto ------------------------------------------------------------
 
 function renderBudget(result: NestingResult) {
   const b = budget(project, result);
-  const counts = new Map<string, number>();
-  result.sheets.forEach((s) => counts.set(s.material.id, (counts.get(s.material.id) ?? 0) + 1));
-  const matRows = project.materials.filter((m) => counts.has(m.id)).map((m) => {
-    const qty = counts.get(m.id)!;
-    return `<tr><td>${esc(m.name)}</td><td class="num">${qty}</td><td class="num"><input class="sm" type="number" min="0" data-mprice="${m.id}" value="${m.price ?? 0}" /></td><td class="num">${money(qty * (m.price ?? 0))}</td></tr>`;
-  }).join('');
+  // El precio de una medida con precio propio (o de un retazo) se edita en Cortes > Planchas y retazos.
+  const matRows = sheetGroups(project, result).map((g) => `<tr><td>${esc(g.label)}</td><td class="num">${g.qty}</td><td class="num">${g.stock?.offcut || g.stock?.price !== undefined ? money(g.price) : `<input class="sm" type="number" min="0" data-mprice="${g.material}" value="${g.price}" />`}</td><td class="num">${money(g.qty * g.price)}</td></tr>`).join('');
   const meters = Math.round(project.parts.reduce((s, p) => s + edgeMeters(p), 0) * 100) / 100;
   const hwRows = (project.hardware ?? []).map((h) => `<tr><td>${esc(h.name)} ${h.rule ? '<span class="tag">auto</span>' : ''}</td>
     <td class="num"><input class="sm" type="number" min="0" data-hq="${h.id}" value="${h.qty}" /></td>
@@ -643,11 +655,11 @@ $('budget').addEventListener('click', (e) => {
 
 function renderLabels(result: NestingResult) {
   const where = new Map<string, string>();
-  for (const s of result.sheets) for (const pl of s.placements) where.set(pl.partId, `Plancha ${s.index} · x ${fmtMm(pl.x, 0, 1)}, y ${fmtMm(pl.y, 0, 1)}${pl.rotated ? ' ↻' : ''}`);
+  for (const s of result.sheets) for (const pl of s.placements) where.set(pl.partId, `${s.stock?.offcut ? 'Retazo' : 'Plancha'} ${s.index} · x ${fmtMm(pl.x, 0, 1)}, y ${fmtMm(pl.y, 0, 1)}${pl.rotated ? ' ↻' : ''}`);
   const cards = project.parts.filter((p) => !isPurchased(p)).map((p) => {
     const c = cutPiece(p);
     return `<div class="label"><small>${esc(p.group ?? '')}</small><b>${esc(p.name.replace(p.group ?? '', '').trim() || p.name)}</b>
-      <div class="dim">${fmtMm(c.length)} × ${fmtMm(c.width)} × ${fmtMm(c.thickness)}</div>
+      <div class="dim">${fmtMm(c.length)} × ${fmtMm(c.width)} × ${fmtMm(c.thickness)}</div>${cutUi.cutText(p) ? `<small><b style="font-size:14px">Corte: ${cutUi.cutText(p)}</b></small>` : ''}
       <small>${esc(matName(p.material))}</small><small>Tapacanto: ${edgeText(p.edges ?? { largo: 0, ancho: 0 })}</small>${isShaped(p.shape) ? '<small>Con forma especial</small>' : ''}
       ${p.rebates?.length ? `<small>${esc(rebateText(p))}</small>` : ''}<small>${where.get(p.id) ?? ''}</small></div>`;
   }).join('');
@@ -702,6 +714,7 @@ function renderTab() {
 }
 
 function setTab(t: Tab) {
+  if (t === 'cuts' && tab !== t) cutUi.refresh();
   tab = t;
   document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === t));
   for (const id of ['plans', 'cuts', 'budget', 'labels']) $(id).style.display = id === t ? 'block' : 'none';
@@ -849,7 +862,7 @@ function askName(title: string, initial: string): Promise<string | null> {
   dlg.returnValue = '';
   dlg.showModal();
   input('nameInput').select();
-  return new Promise((resolve) => dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok' ? input('nameInput').value.trim() || null : null), { once: true }));
+  return dialogClosed(dlg).then(() => (dlg.returnValue === 'ok' ? input('nameInput').value.trim() || null : null));
 }
 
 const fetchTemplates = async (): Promise<Template[]> => (await fetch('/api/templates')).json();
@@ -954,22 +967,6 @@ function renderMaterials() {
     <td><button data-delm="${m.id}" class="danger">✕</button></td></tr>`).join('')}</table>`;
 }
 
-$('connect').onclick = async () => {
-  try {
-    const info = await (await fetch('/api/mcp-info')).json() as { claudeCode: string; json: string; dataDir: string; launch: unknown };
-    $('mcpCode').textContent = info.claudeCode;
-    $('mcpJson').textContent = info.json;
-    $('mcpData').textContent = info.dataDir;
-  } catch { $('mcpCode').textContent = 'No se pudo obtener el comando (¿está corriendo el servidor?).'; }
-  $<HTMLDialogElement>('dlgConnect').showModal();
-};
-document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach((b) => (b.onclick = async () => {
-  const target = $(b.dataset.copy!);
-  try { await navigator.clipboard.writeText(target.textContent ?? ''); b.textContent = 'Copiado'; } catch {
-    const r = document.createRange(); r.selectNodeContents(target); const s = getSelection(); s?.removeAllRanges(); s?.addRange(r); b.textContent = 'Seleccionado: Ctrl+C';
-  }
-  setTimeout(() => (b.textContent = 'Copiar'), 2500);
-}));
 $('materials').onclick = () => { renderMaterials(); $<HTMLDialogElement>('dlgMaterials').showModal(); };
 $('mClose').onclick = () => $<HTMLDialogElement>('dlgMaterials').close();
 $('mAdd').onclick = () => {
@@ -1205,11 +1202,16 @@ setupPlanDialog({ getProject: () => project, checkpoint, save, toast, show: () =
 // Dibujos 2D (drawingUi.ts): `drawings.registerTool(...)` y `drawings.setIoHandlers(...)` son los ganchos para las herramientas de ratón y el DXF/PDF.
 const drawings = setupDrawings({ project: () => project, commit, toast, viewer, host: $('draw2d'), selectGroup: (g) => { selGroup = g; selPart = null; } });
 setupDrawingTools(drawings, { host: $('draw2d'), toast });
-setupDrawingIo(drawings, { toast });
 setupHatchBlocks(drawings, { host: $('draw2d'), toast });
-setupMeshImport({ button: $('importMesh'), project: () => project, commit, toast, select: (g) => { selGroup = g; selPart = null; } });
+// Importar… (todos los formatos) y Exportar 3D: importDialog.ts, exportModelDialog.ts; los lectores corren en formatsWorker.ts
+const importer = setupImport({ project: () => project, commit, toast, drawings, select: (g) => { selGroup = g; selPart = null; render(); }, openProject: (t) => openProjectText(t, null) }, $('importMesh'));
+setupDrawingIo(drawings, { toast, importFile: importer.importFile });
+setupExportModel($('exportModel'), { project: () => project, selected: () => selGroup, toast });
 // Exportar vista (3D / dibujo 2D / planos y lámina como PNG, JPG, SVG o PDF) y vistas guardadas: exportDialog.ts
 const exporter = setupExport({ viewer, drawings, project: () => project, isHidden, hiddenLayers, tab: () => tab, setTab: (t) => setTab(t), commit, render, toast });
 $('exportView').onclick = () => exporter.open();
+// Ajustes de corte, planchas y retazos, pérdidas y tapacanto/veta por pieza: cutSettingsUi.ts
+const cutUi = setupCutSettings({ root: $('cuts'), inspector: $('inspector'), project: () => project, selectedPart: () => project.parts.find((p) => p.id === selPart), commit, render, toast, askName });
+const cutExporter = setupCutExport({ project: () => project, commit, toast, askName }); // cutExportUi.ts
 
 load();

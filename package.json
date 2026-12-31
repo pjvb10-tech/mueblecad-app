@@ -1,12 +1,12 @@
 {
   "name": "mueblecad",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
-  "description": "DiseÃ±o 3D de muebles en madera con lista de cortes, optimizaciÃ³n de planchas y agente MCP",
+  "description": "Diseño 3D de muebles en madera con lista de cortes, optimización de planchas y agente MCP",
   "keywords": [
     "muebles",
-    "carpinterÃ­a",
+    "carpintería",
     "cad",
     "3d",
     "lista de cortes",
@@ -15,41 +15,63 @@
     "three.js",
     "electron"
   ],
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "scripts": {
     "dev": "tsx server/server.ts",
     "mcp": "tsx server/mcp.ts",
-    "test": "tsx --test src/core/*.test.ts src/web/*.test.ts server/*.test.ts",
+    "mcp:http": "tsx server/mcp.ts --http",
+    "test": "tsx --test src/core/*.test.ts src/core/formats/*.test.ts src/web/*.test.ts server/*.test.ts online/*.test.ts",
     "typecheck": "tsc --noEmit",
     "build:web": "vite build",
     "app": "vite build && electron .",
     "dist": "vite build && node build/build-mcp.cjs && electron-builder --win nsis --publish never",
     "icon": "electron build/make-icon.cjs",
-    "build:mcp": "node build/build-mcp.cjs"
+    "build:mcp": "node build/build-mcp.cjs",
+    "online:build": "tsx online/construir.ts",
+    "online:local": "tsx online/local.ts",
+    "online:admin": "tsx online/administrar.ts"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.0.0",
-    "dxf-parser": "^1.1.2",
-    "three": "^0.170.0",
-    "zod": "^3.23.8"
+    "@mlightcad/libredwg-web": "0.10.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@node-projects/acad-ts": "3.10.0",
+    "dxf-parser": "1.1.2",
+    "fflate": "0.8.4",
+    "occt-import-js": "0.0.23",
+    "openskp": "1.11.0",
+    "pdfjs-dist": "6.5.438",
+    "pg": "8.23.1",
+    "three": "0.170.0",
+    "web-ifc": "0.0.81",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
-    "@types/three": "^0.170.0",
-    "electron": "^33.0.0",
-    "electron-builder": "^25.1.8",
-    "esbuild": "^0.28.2",
-    "tsx": "^4.19.0",
-    "typescript": "^5.6.0",
-    "vite": "^5.4.0"
+    "@electric-sql/pglite": "0.6.4",
+    "@types/node": "22.20.5",
+    "@types/pg": "8.23.1",
+    "@types/three": "0.170.0",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.1",
+    "esbuild": "0.28.2",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vite": "8.4.1"
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "tar": "8.1.5",
+      "minimatch@^10.2.5": "11.0.10",
+      "semver@~7.7.3": "7.8.6"
+    },
+    "@electron/universal": {
+      "minimatch@^9.0.3": "11.0.10"
+    },
+    "node-gyp": {
+      "tar": "8.1.5"
+    }
   },
   "main": "electron/main.cjs",
   "author": "Contribuidores de MuebleCAD",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/pjvb10-tech/mueblecad-app.git"
-  },
-  "homepage": "https://github.com/pjvb10-tech/mueblecad-app",
   "build": {
     "appId": "local.mueblecad",
     "productName": "MuebleCAD",
@@ -59,14 +81,25 @@
     "files": [
       "dist/**",
       "electron/**",
-      "dist-mcp/mcp.cjs",
+      "dist-mcp/**",
       "server/*.cjs",
+      "docs/ejemplos/porton.json",
       "build/icon.png",
-      "package.json"
+      "package.json",
+      "!node_modules/**"
     ],
     "win": {
       "target": "nsis",
       "signAndEditExecutable": false
+    },
+    "electronFuses": {
+      "runAsNode": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false,
+      "resetAdHocDarwinSignature": true
     },
     "fileAssociations": [
       {
@@ -95,9 +128,23 @@
       "artifactName": "MuebleCAD-Setup.exe",
       "oneClick": true,
       "perMachine": false
-    }
+    },
+    "extraResources": [
+      {
+        "from": "LICENSE",
+        "to": "licencias/LICENSE.txt"
+      },
+      {
+        "from": "docs/licencias-terceros.md",
+        "to": "licencias/licencias-terceros.md"
+      },
+      {
+        "from": "docs/licencias",
+        "to": "licencias"
+      }
+    ]
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   }
 }

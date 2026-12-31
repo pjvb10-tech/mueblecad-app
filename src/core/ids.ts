@@ -112,6 +112,19 @@ export function runsOf(walls: NonNullable<FloorPlan['walls']>): WallRun[] {
   return runs;
 }
 
+/** Muro de la planta que contiene un tramo (`hz` = horizontal, línea `c`, de a0 a a1): centro de su línea y espesor (caja de panel de mayor traslape); sin caja, la propia línea y 114 mm. */
+export function wallAt(plan: FloorPlan, hz: boolean, c: number, a0: number, a1: number): { c: number; T: number } {
+  let best = { c, T: 114 }, bo = 0;
+  for (const w of plan.walls ?? []) {
+    if ((w.x1 - w.x0 >= w.z1 - w.z0) !== hz) continue;
+    const c0 = hz ? w.z0 : w.x0, c1 = hz ? w.z1 : w.x1;
+    if (c < c0 - 400 || c > c1 + 400) continue;
+    const ov = Math.min(a1, hz ? w.x1 : w.z1) - Math.max(a0, hz ? w.x0 : w.z0);
+    if (ov > bo) { bo = ov; best = { c: (c0 + c1) / 2, T: c1 - c0 }; }
+  }
+  return best;
+}
+
 /** Claves de puertas (D1…), ventanas (V1…) y aberturas por confirmar (A1…): primero las leídas del plano, en orden de lectura, y después las agregadas a mano, en el orden en que se agregaron. */
 export function openingIds(plan: FloorPlan) {
   const all = (plan.openings ?? []).map((o, i) => ({ o, i, x: (o.x1 + o.x2) / 2, z: (o.z1 + o.z2) / 2 }));

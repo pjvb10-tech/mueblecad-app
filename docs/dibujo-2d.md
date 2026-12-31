@@ -159,13 +159,14 @@ dxfToDrawing(text, { name?, id?, plane?, units?: 'auto'|'mm'|'cm'|'m'|'in'|'ft'|
 | LINE, LWPOLYLINE, POLYLINE 2D/3D | `line`, `poly` (bulge, cerrada; la Z se ignora; las mallas 3D se omiten) |
 | CIRCLE, ARC | `circle`, `arc` (ángulos en grados) |
 | ELLIPSE | `poly` aproximada con `tolerance` (aviso); una elipse de razón 1 pasa a `circle`/`arc` |
-| SPLINE | B-spline evaluada y simplificada a `poly` con `tolerance` (aviso). Sin nudos válidos usa los puntos de ajuste o el polígono de control; los pesos (racionales) se ignoran |
+| SPLINE | B-spline evaluada y simplificada a `poly` con `tolerance` (aviso). Sin nudos válidos usa los puntos de ajuste o el polígono de control; los pesos de las racionales se respetan |
 | TEXT, MTEXT | `text`; se limpian los códigos de formato (`\P`, `\f..;`, `{}`, `\S`, `%%c/d/p`...). Un MTEXT de varias líneas da un `text` por línea, con su rotación y anclaje |
 | DIMENSION | con bloque anónimo (`*D1`...): se expande a su geometría (líneas, flechas, texto) con aviso; sin bloque: `dim` simple (lineal, alineada, radio, diámetro); las angulares y de ordenadas sin bloque se omiten con aviso |
 | INSERT / bloques | por omisión (`explodeBlocks: false`) los BLOCK pasan a `Drawing.blocks` y cada INSERT a un `insert` editable (ver «Bloques»); con `explodeBlocks: true` se explotan con escala, giro, espejo, matrices (filas/columnas) y anidados (hasta 16 niveles). La capa `0` y los colores PorBloque heredan del INSERT. Una escala no uniforme convierte círculos/arcos en polilíneas (aviso) |
 | SOLID, 3DFACE | contorno como `poly` cerrada (el relleno se pierde; sirve para las flechas de las cotas) |
-| HATCH | pasa a `hatch` (ver «Sombreados»); los patrones de AutoCAD que no son nuestros se aproximan con líneas (aviso); los contornos con splines se omiten |
-| POINT, IMAGE, LEADER, MLINE, ATTRIB, REGION, 3DSOLID... | omitidos y contados en `stats.omitted` y en `warnings` |
+| HATCH | pasa a `hatch` (ver «Sombreados»); los patrones de AutoCAD que no son nuestros se aproximan con líneas (aviso); los contornos con splines se aproximan con segmentos |
+| ATTRIB, LEADER | los atributos visibles pasan a `text` y las directrices a `poly` (sin punta de flecha) |
+| POINT, IMAGE, MLINE, ATTDEF, REGION, 3DSOLID... | omitidos y contados en `stats.omitted` y en `warnings` |
 
 - **Capas**: se leen de la tabla LAYER (color ACI o verdadero, tipo de línea -> `continuous|dashed|center`, grosor, apagada/congelada/bloqueada). Las capas que solo aparecen en las entidades se crean con valores por omisión. Un color de entidad igual al de su capa se guarda como PorCapa.
 - **Colores**: ACI (1..255) y color verdadero (420, `#rrggbb`). Limitación: en un archivo con colores verdaderos, un ACI 10..249 se toma como `#rrggbb` (el parser ya entrega su RGB exacto).
@@ -173,7 +174,10 @@ dxfToDrawing(text, { name?, id?, plane?, units?: 'auto'|'mm'|'cm'|'m'|'in'|'ft'|
 - **Espacio papel** (`inPaperSpace`) se omite salvo `includePaperSpace`. Las entidades invisibles o degeneradas (longitud 0, radio 0) se omiten y se cuentan.
 - **Descartes**: `dropDimensions` (cotas y capas tipo `Cotas`, `DIM`, `A-ANNO-DIMS`, `Defpoints`), `dropFrozen`, `dropOff`, `dropLayers`.
 - **Tamaño**: 100 000 entidades en menos de un segundo. `maxEntities` (por omisión 1 000 000) corta con aviso. Los ids son `e1`, `e2`... y el resultado pasa `validateDrawing`.
-- Un `.dwg`, o un archivo que `dxf-parser` no logra leer, lanza `Error` con un mensaje en español.
+- Un archivo que `dxf-parser` no logra leer lanza `Error` con un mensaje en español.
+- Los bytes se convierten a texto con `decodeDxfBytes` (`src/core/formats/dxfBytes.ts`): DXF binario, UTF-8 desde R2007 y la página de códigos de `$DWGCODEPAGE` en los anteriores.
+- Entidades con normal -Z (dibujadas «por detrás»): se reflejan polilíneas, círculos, arcos, textos, elipses e INSERT.
+- DWG, SVG, PDF y HPGL: `readDrawing` en `src/core/formats/engine.ts`; ver [formatos.md](formatos.md).
 
 ### PDF: `drawingToPdf` (`src/core/pdfDrawing.ts`)
 

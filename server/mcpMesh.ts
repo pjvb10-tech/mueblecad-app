@@ -18,7 +18,7 @@ export function resolveImportFile(dataDir: string, file: string): string {
   const root = path.resolve(dataDir, IMPORT_DIR);
   const full = path.resolve(root, file);
   if (path.relative(root, full).startsWith('..') || path.isAbsolute(path.relative(root, full))) throw new Error(`El archivo debe estar dentro de la carpeta "${IMPORT_DIR}" de los datos (${root}).`);
-  if (!fs.existsSync(full)) throw new Error(`No existe "${file}" en ${root}. Exporta el modelo desde SketchUp (OBJ/STL/glTF) y copia el archivo ahí.`);
+  if (!fs.existsSync(full)) throw new Error(`No existe "${file}" en ${root}. Copia ahí el archivo.`);
   const st = fs.statSync(full);
   if (!st.isFile() || st.size > MAX_FILE_BYTES) throw new Error(`"${file}" no es un archivo válido o pesa más de ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
   return full;
@@ -48,6 +48,7 @@ export function importMeshInto(project: Project, dataDir: string, a: ImportMeshA
   if (given !== 1) throw new Error('Indica exactamente uno de: file (en la carpeta "importar" de los datos), base64 (bytes del archivo) o text (OBJ / STL ASCII / glTF en texto).');
   const material = a.material ?? project.materials[0]?.id ?? 'mel18';
   if (!project.materials.some((m) => m.id === material)) throw new Error(`Material desconocido: ${material}. Materiales: ${project.materials.map((m) => m.id).join(', ')}.`);
+  if (a.file !== undefined && !a.formato && !/\.(obj|stl|gltf|glb)$/i.test(a.file)) throw new Error('import_mesh solo lee OBJ, STL y glTF/GLB. Para cualquier otro formato usa import_file.');
   let data: Uint8Array | string;
   let nombreArchivo: string | undefined;
   if (a.file !== undefined) { const full = resolveImportFile(dataDir, a.file); data = new Uint8Array(fs.readFileSync(full)); nombreArchivo = path.basename(full); }
@@ -68,7 +69,7 @@ export function importMeshInto(project: Project, dataDir: string, a: ImportMeshA
 export function registerMeshTools(kit: Kit, store: Store, dataDir: string) {
   const edit = <T>(fn: (project: Project) => T): T => store.updateProject((project) => { project.hardware ??= defaultHardware(); return fn(project); });
   kit.write('import_mesh',
-    `Importa un modelo 3D exportado desde SketchUp u otro programa (OBJ, STL binario/ASCII, glTF/GLB; los .skp y .dae no se leen: exporta a OBJ) como piezas de forma 'mesh' (una por objeto, o una sola con separar='uno'). El archivo va en la carpeta "${IMPORT_DIR}" dentro de la carpeta de datos (file="silla.obj"), o se pasa por base64/text. unidad: mm, cm, m, in o ft (SketchUp suele exportar en pulgadas o metros; si se omite se deduce por tamaño y se avisa; glTF siempre es m). ejeArriba: 'y' (omisión) o 'z' (SketchUp/CAD; se gira para dejar Y arriba). escala: factor extra. posicion: esquina mínima del conjunto en mm (por omisión [0,0,0]). Máximo ${MAX_MESH_TRIANGLES} triángulos por pieza: con decimar=true se simplifica, si no se rechaza. Las mallas no entran en despiece, planchas ni presupuesto (se listan en get_solids). EN: import OBJ/STL/glTF models as mesh parts.`,
+    `Importa un modelo 3D exportado desde SketchUp u otro programa (OBJ, STL binario/ASCII, glTF/GLB; para SKP, STEP, IGES, DAE, FBX, 3MF, IFC y los demás usa import_file) como piezas de forma 'mesh' (una por objeto, o una sola con separar='uno'). El archivo va en la carpeta "${IMPORT_DIR}" dentro de la carpeta de datos (file="silla.obj"), o se pasa por base64/text. unidad: mm, cm, m, in o ft (SketchUp suele exportar en pulgadas o metros; si se omite se deduce por tamaño y se avisa; glTF siempre es m). ejeArriba: 'y' (omisión) o 'z' (SketchUp/CAD; se gira para dejar Y arriba). escala: factor extra. posicion: esquina mínima del conjunto en mm (por omisión [0,0,0]). Máximo ${MAX_MESH_TRIANGLES} triángulos por pieza: con decimar=true se simplifica, si no se rechaza. Las mallas no entran en despiece, planchas ni presupuesto (se listan en get_solids). EN: import OBJ/STL/glTF models as mesh parts.`,
     {
       file: z.string().optional().describe(`Nombre del archivo dentro de la carpeta "${IMPORT_DIR}" de los datos`),
       base64: z.string().optional().describe('Bytes del archivo en base64 (alternativa a file)'),

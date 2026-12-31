@@ -1,15 +1,17 @@
 // Ventana de escritorio de MuebleCAD: sirve la web compilada (dist/) y la API local en un puerto interno.
-const { app, BrowserWindow, Menu, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, session, shell } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const createApi = require('../server/api.cjs');
+const { CSP, enlaceAyuda, mismoOrigen, permisoAceptado } = require('./seguridad.cjs');
 
 const DIST = path.join(__dirname, '..', 'dist');
 // Carpeta visible para el usuario; el agente (MCP) puede apuntar aquí con MUEBLECAD_DATA.
 const DATA_DIR = process.env.MUEBLECAD_DATA || path.join(app.getPath('documents'), 'MuebleCAD');
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.wasm': 'application/wasm', '.mjs': 'text/javascript' };
 
 /**
  * Cómo se lanza el MCP de esta instalación. Empaquetada: el propio .exe como Node (ELECTRON_RUN_AS_NODE=1) con dist-mcp/mcp.cjs,
@@ -29,18 +31,37 @@ function mcpLaunch() {
   return { command: process.execPath, args: [script], env: { MUEBLECAD_DATA: DATA_DIR, ELECTRON_RUN_AS_NODE: '1' } };
 }
 
+/** El mismo servidor MCP, en modo HTTP (solo 127.0.0.1): lo enciende el usuario en «Conectar agente». */
+function mcpHttpLaunch() {
+  const l = mcpLaunch();
+  if (app.isPackaged) return { ...l, args: [...l.args, '--http'] };
+  const root = path.join(__dirname, '..');
+  // sin el lanzador de tsx: hace falta el canal directo con el proceso para apagarlo limpio
+  return { ...l, args: ['--import', pathToFileURL(path.join(root, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href, path.join(root, 'server', 'mcp.ts'), '--http'] };
+}
+
+let mcpHttp = null;
+
 function startServer() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  const api = createApi(DATA_DIR, { mcpLaunch });
+  const api = createApi(DATA_DIR, {
+    mcpLaunch, mcpHttpLaunch,
+    // el token no va en Documentos (que suele sincronizarse con la nube), salvo que se haya pedido otra carpeta de datos
+    configDir: process.env.MUEBLECAD_DATA ? DATA_DIR : app.getPath('userData'),
+    seedFile: path.join(__dirname, '..', 'docs', 'ejemplos', 'porton.json'),
+  });
+  mcpHttp = api.mcpHttp;
   const server = http.createServer(async (req, res) => {
     if (await api(req, res)) return;
     const url = (req.url || '/').split('?')[0];
     const file = path.normalize(path.join(DIST, url === '/' ? 'index.html' : url));
-    if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    if (!file.startsWith(DIST + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
       res.statusCode = 404;
       return res.end('no encontrado');
     }
     res.setHeader('content-type', TYPES[path.extname(file)] || 'application/octet-stream');
+    res.setHeader('x-content-type-options', 'nosniff');
+    if (path.extname(file) === '.html') res.setHeader('content-security-policy', CSP);
     fs.createReadStream(file).pipe(res);
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -51,7 +72,19 @@ async function pageToPdf(win) {
   return win.webContents.printToPDF({ printBackground: true, pageSize: 'A4', margins: { marginType: 'default' } });
 }
 
-ipcMain.handle('save-pdf', async (event, name) => {
+/** Origen de la propia app (http://127.0.0.1:puerto); se conoce al arrancar el servidor. */
+let appOrigin = null;
+
+/** Como ipcMain.handle, pero solo atiende al documento principal de la app: nada que llegue a cargarse en otro marco u origen puede leer o escribir archivos. */
+function handle(channel, fn) {
+  ipcMain.handle(channel, (event, ...args) => {
+    const f = event.senderFrame;
+    if (!f || f.parent || !mismoOrigen(f.url, appOrigin)) throw new Error('Petición no permitida.');
+    return fn(event, ...args);
+  });
+}
+
+handle('save-pdf', async (event, name) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   const safe = String(name || 'MuebleCAD.pdf').replace(/[\\/:*?"<>|]/g, '_');
   const { canceled, filePath } = await dialog.showSaveDialog(win, {
@@ -96,9 +129,9 @@ function openMcad(file) {
   } else pendingOpen = payload;
 }
 
-ipcMain.handle('mcad-take-pending', () => { const p = pendingOpen; pendingOpen = null; winReady = true; return p; });
+handle('mcad-take-pending', () => { const p = pendingOpen; pendingOpen = null; winReady = true; return p; });
 
-ipcMain.handle('mcad-open', async (event) => {
+handle('mcad-open', async (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   const { canceled, filePaths } = await dialog.showOpenDialog(win, {
     defaultPath: app.getPath('documents'), properties: ['openFile'],
@@ -109,7 +142,7 @@ ipcMain.handle('mcad-open', async (event) => {
 });
 
 /** Guarda el texto .mcad: en `file` si el usuario ya eligió esa ruta (y no se pide el diálogo); si no, abre el diálogo de guardar. */
-ipcMain.handle('mcad-save', async (event, file, name, text, forceDialog) => {
+handle('mcad-save', async (event, file, name, text, forceDialog) => {
   if (typeof text !== 'string' || text.length > MCAD_MAX) throw new Error('Contenido no válido.');
   let target = typeof file === 'string' && !forceDialog && allowedPaths.has(path.resolve(file)) ? path.resolve(file) : null;
   if (!target) {
@@ -152,15 +185,33 @@ function setupMenu() {
   ]));
 }
 
+// La ventana solo muestra la app: ni navega a otro sitio, ni abre ventanas, ni incrusta <webview>.
+app.on('web-contents-created', (_e, wc) => {
+  const stay = (e) => { if (!mismoOrigen(e.url, appOrigin)) e.preventDefault(); };
+  wc.on('will-navigate', stay);
+  wc.on('will-redirect', stay);
+  wc.on('will-attach-webview', (e) => e.preventDefault());
+  wc.setWindowOpenHandler(({ url }) => {
+    if (enlaceAyuda(url)) void shell.openExternal(url); // en el navegador del usuario, no dentro de la app
+    return { action: 'deny' };
+  });
+});
+
 if (gotLock) app.whenReady().then(async () => {
   const port = await startServer();
+  appOrigin = `http://127.0.0.1:${port}`;
+  // Cámara, micrófono, ubicación, notificaciones, USB…: nada de eso se usa. Solo se permite copiar al portapapeles.
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, d) => cb(permisoAceptado(permission, d.requestingUrl, appOrigin)));
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => permisoAceptado(permission, origin, appOrigin));
+  session.defaultSession.setDevicePermissionHandler(() => false);
   setupMenu();
   const win = mainWin = new BrowserWindow({
     width: 1500, height: 900, title: 'MuebleCAD', backgroundColor: '#f3f5f8', autoHideMenuBar: true,
     icon: path.join(__dirname, '..', 'build', 'icon.png'),
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false },
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true },
   });
-  win.loadURL(`http://127.0.0.1:${port}/`);
+  win.loadURL(`${appOrigin}/`);
 });
 
+app.on('will-quit', () => { if (mcpHttp) mcpHttp.dispose(); });
 app.on('window-all-closed', () => app.quit());

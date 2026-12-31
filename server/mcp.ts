@@ -3,7 +3,7 @@ import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { store, SCREENSHOT_FILE, DATA_DIR } from './store';
+import { createStore, store as sharedStore, SCREENSHOT_FILE, DATA_DIR, type Store } from './store';
 import { createLibrary } from './library';
 import { fail, toolKit } from './mcpKit';
 import { registerFinishTools } from './mcpFinish';
@@ -13,14 +13,17 @@ import { registerPartTools } from './mcpParts';
 import { registerDrawingTools } from './mcpDrawing';
 import { registerTrimExtendTools } from './mcpTrimExtend';
 import { registerDrawingIoTools } from './mcpDrawingIO';
+import { registerFormatTools } from './mcpFormats';
 import { registerHatchBlockTools } from './mcpHatchBlocks';
 import { registerExportViewTools } from './mcpExportView';
 import { registerMcadTools } from './mcpMcad';
+import { registerCutTools } from './mcpCuts';
+import { registerCutExportTools } from './mcpCutExport';
 import { boundsOf } from '../src/core/solids';
 import { cleanMm } from '../src/core/units';
 import { addCabinet, groupOf, rebuildCabinet } from '../src/core/furniture';
 import { fitToRoom } from '../src/core/layout';
-import { dxf, gcode, piecesCsv } from '../src/core/export';
+import { dxf, gcode, gcodeWarnings, piecesCsv } from '../src/core/export';
 import { cutList, nest } from '../src/core/nesting';
 import { applyAutoEdges, edgeMeters } from '../src/core/edges';
 import { applyAutoHardware, budget } from '../src/core/budget';
@@ -28,6 +31,11 @@ import { planSummary } from '../src/core/rooms';
 import { validateCabinetOptions, validateEdgeRound } from '../src/core/validate';
 import { defaultHardware, type CabinetSpec, type Project } from '../src/core/types';
 
+/**
+ * Fábrica del servidor MCP: la usan el transporte stdio y cada sesión del transporte HTTP (server/mcpHttp.ts), así ambos ofrecen las mismas herramientas.
+ * El cuerpo va sin sangría a propósito: registra aquí dentro las herramientas nuevas.
+ */
+function createMcpServer(store: Store = sharedStore): McpServer {
 const server = new McpServer({ name: 'mueblecad', version: '0.4.0' });
 const kit = toolKit(server, (call) => store.logActivity(call)); // cada llamada queda en actividad.json: la app la muestra en vivo
 const lib = createLibrary(store);
@@ -71,7 +79,7 @@ kit.read('list_furniture', 'Resumen de los muebles (grupos de piezas): nombre, c
 registerPartTools(kit, store); // add_part, update_part, batch_parts, list_parts, get_solids
 
 kit.write('set_edge_round', 'Redondea el canto de una pieza plana (media caña / bullnose): edge 0 = canto largo de v mínimo, 2 = de v máximo; radius en mm, máximo la mitad del espesor de la pieza. quitar=true elimina el redondeo. Solo afecta al 3D (el contorno de corte no cambia) y conserva el resto de la forma. EN: round a part edge.',
-  { id: z.string(), edge: z.union([z.literal(0), z.literal(2)]).optional(), radius: z.number().positive().optional(), quitar: z.boolean().optional() },
+  { id: z.string(), edge: z.literal([0, 2]).optional(), radius: z.number().positive().optional(), quitar: z.boolean().optional() },
   ({ id, edge, radius, quitar }) => edit((project) => {
     const part = project.parts.find((p) => p.id === id);
     if (!part) throw new Error(`No existe la pieza ${id}`);
@@ -223,7 +231,7 @@ kit.read('get_cutlist', 'Lista de cortes agrupada por material y medida, con tap
 kit.read('optimize_cuts', 'Distribuye las piezas (cajas; las formas sólidas quedan fuera, ver get_solids) en planchas con cortes de guillotina y reporta planchas, aprovechamiento, posiciones, secuencia de cortes y advertencias. EN: sheet nesting.', {}, () => {
   const r = nest(view());
   return {
-    sheets: r.sheets.map((s) => ({ material: s.material.name, sheet: s.index, efficiency: `${(s.efficiency * 100).toFixed(1)}%`, placements: s.placements, cuts: s.cuts })),
+    sheets: r.sheets.map((s) => ({ material: s.material.name, sheet: s.index, size: [s.material.sheetW, s.material.sheetH], ...(s.stock?.offcut ? { offcut: true } : {}), efficiency: `${(s.efficiency * 100).toFixed(1)}%`, placements: s.placements, cuts: s.cuts })),
     totalSheets: r.sheets.length,
     unplaced: r.unplaced.map((p) => p.name),
     warnings: r.warnings,
@@ -244,7 +252,7 @@ kit.files('export_files', 'Genera archivos de fabricación en la carpeta export/
       [`${base}.nc`]: gcode(project, result, toolDiameter ? { toolDiameter } : {}),
     };
     for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), content);
-    return { folder: dir, files: Object.keys(files), warnings: result.warnings };
+    return { folder: dir, files: Object.keys(files), warnings: [...result.warnings, ...gcodeWarnings(result, toolDiameter)] };
   });
 
 // ---------------------------------------------------------------- respaldos
@@ -255,12 +263,15 @@ kit.write('restore_backup', 'Restaura una copia de respaldo (nombre de list_back
 // ---------------------------------------------------------------- acabados, habitaciones, captura
 
 registerFinishTools(kit, store, lib);
+registerFormatTools(kit, store, DATA_DIR); // import_file, export_model, export_drawing, find_boards, convert_boards, list_formats (server/mcpFormats.ts)
 registerMeshTools(kit, store, DATA_DIR); // import_mesh (OBJ/STL/glTF -> piezas form 'mesh')
 registerRoomTools(kit, store);
 registerDrawingIoTools(kit, store, DATA_DIR); // import_dxf, export_dxf, export_pdf (server/mcpDrawingIO.ts)
 registerHatchBlockTools(kit, store); // sombreados y bloques: draw_hatch, block_*, insert_block, explode_insert (server/mcpHatchBlocks.ts)
 registerExportViewTools(kit, store, DATA_DIR); // save_view, request_view_export, list_view_exports (server/mcpExportView.ts)
 registerMcadTools(kit, store, DATA_DIR); // export_mcad, import_mcad (server/mcpMcad.ts)
+registerCutTools(kit, store); // ajustes de corte, perfiles, planchas y retazos, pérdidas (server/mcpCuts.ts)
+registerCutExportTools(kit, store, DATA_DIR); // list_cut_templates, preview_cut_export, export_cut_list (server/mcpCutExport.ts)
 registerDrawingTools(kit, store); // dibujo 2D: draw_*, edición, capas, consultas, render, extrude_entity (server/mcpDrawing.ts)
 registerTrimExtendTools(kit, store); // trim_entity, extend_entity (server/mcpTrimExtend.ts)
 
@@ -275,4 +286,12 @@ kit.read('get_screenshot', 'Devuelve la última captura del visor 3D. La app web
   };
 });
 
-server.connect(new StdioServerTransport()).catch((e) => { console.error(e); process.exit(1); });
+return server;
+}
+
+// Sin argumentos: stdio (lo lanza cada cliente). Con --http: servidor local en 127.0.0.1 (lo lanza la app; ver server/mcpHttpManager.cjs).
+if (process.argv.includes('--http')) {
+  import('./mcpHttp').then((m) => m.runHttpProcess(() => createMcpServer(createStore(DATA_DIR)), DATA_DIR)).catch((e) => { console.error(e); process.exit(1); });
+} else {
+  createMcpServer().connect(new StdioServerTransport()).catch((e) => { console.error(e); process.exit(1); });
+}

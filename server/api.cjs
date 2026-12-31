@@ -1,12 +1,16 @@
 // API local compartida por el servidor de desarrollo y la app de escritorio.
 // Archivos en `dataDir`: project.json (proyecto activo), projects/<nombre>.json (biblioteca),
-// templates.json (plantillas de muebles), latest.png (última captura del visor) y texturas/ (imágenes de acabados y catalogo.json con la biblioteca de texturas).
+// templates.json (plantillas de muebles), perfiles-corte.json (perfiles de corte), latest.png (última captura del visor) y texturas/ (imágenes de acabados y catalogo.json con la biblioteca de texturas).
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
 const tx = require('./texturas.cjs');
-const { mcpCommands } = require('./mcpCommand.cjs');
+const { mcpCommands, clientConfigs } = require('./mcpCommand.cjs');
+const createMcpHttpManager = require('./mcpHttpManager.cjs');
+const { CONFIG_NAME } = require('./mcpHttpConfig.cjs');
+const { sembrarEjemplo } = require('./semilla.cjs');
+const pc = require('./plantillasCorte.cjs');
 
 function readBody(req) {
   return new Promise((resolve) => {
@@ -31,11 +35,16 @@ function readBuffer(req, max) {
 
 const safeName = (n) => (String(n || '').replace(/[\\/:*?"<>|]/g, '_').trim().slice(0, 80) || 'proyecto');
 
-/** `opts.mcpLaunch()` devuelve { command, args, env } con que se lanza el MCP de esta instalación (para el botón "Conectar con Claude"). */
+/**
+ * `opts.mcpLaunch()` devuelve { command, args, env } con que se lanza el MCP de esta instalación (para el diálogo «Conectar agente»).
+ * `opts.mcpHttpLaunch()`, igual pero para el proceso del MCP por HTTP; `opts.configDir`: carpeta de su configuración (con el token; por omisión, dataDir).
+ * `opts.mcpHttpStart`: encenderlo al arrancar aunque no esté marcado «activar al abrir». El resultado lleva `mcpHttp` (el controlador) para cerrarlo al salir.
+ */
 module.exports = function createApi(dataDir, opts = {}) {
   const PROJECT = path.join(dataDir, 'project.json');
   const LIB = path.join(dataDir, 'projects');
   const TEMPLATES = path.join(dataDir, 'templates.json');
+  const CUT_PROFILES = path.join(dataDir, 'perfiles-corte.json');
   const SHOT = path.join(dataDir, 'latest.png');
   const TEXTURES = path.join(dataDir, 'texturas');
   const CATALOG = path.join(TEXTURES, 'catalogo.json');
@@ -78,6 +87,8 @@ module.exports = function createApi(dataDir, opts = {}) {
     const cur = readCurrent();
     if (cur) fs.writeFileSync(libFile(cur.name), JSON.stringify(cur, null, 2));
   };
+  // Primera ejecución (datos vacíos): proyecto de ejemplo `opts.seedFile` como activo y en la biblioteca.
+  try { if (sembrarEjemplo(dataDir, opts.seedFile)) mirror(); } catch { /* el ejemplo es opcional */ }
 
   // Convertidor DWG -> DXF (LibreDWG, programa aparte): variable MUEBLECAD_DWG2DXF, carpeta de herramientas o PATH.
   const TOOLS = path.join(dataDir, 'herramientas');
@@ -109,13 +120,28 @@ module.exports = function createApi(dataDir, opts = {}) {
   };
   const writeCatalog = (items) => { fs.mkdirSync(TEXTURES, { recursive: true }); tx.escribirAtomico(CATALOG, JSON.stringify({ version: 1, items }, null, 2)); };
 
-  return async function handle(req, res) {
+  const mcpHttp = opts.mcpHttpLaunch ? createMcpHttpManager({
+    configFile: path.join(opts.configDir || dataDir, CONFIG_NAME),
+    launch: opts.mcpHttpLaunch,
+    onChange: () => { for (const c of clients) c.write('event: mcp-http\ndata: {}\n\n'); },
+  }) : null;
+  if (mcpHttp && (opts.mcpHttpStart || mcpHttp.status().autoStart)) void mcpHttp.start();
+
+  async function handle(req, res) {
     const [url, query] = (req.url || '/').split('?');
     if (!url.startsWith('/api/')) return false;
     const params = new URLSearchParams(query || '');
+    // Toda la API es solo para la ventana de la app en este equipo: Host y Origin deben ser locales (contra webs ajenas y DNS rebinding).
+    if (!tx.soloLocal(req)) {
+      req.resume();
+      res.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify({ error: 'Solo se puede usar desde este equipo.' }));
+      return true;
+    }
     const json = (v, code = 200) => {
       res.statusCode = code;
       res.setHeader('content-type', 'application/json');
+      res.setHeader('cache-control', 'no-store');
       res.end(JSON.stringify(v));
       return true;
     };
@@ -135,7 +161,28 @@ module.exports = function createApi(dataDir, opts = {}) {
     if (url === '/api/mcp-info' && req.method === 'GET') {
       const launch = opts.mcpLaunch ? opts.mcpLaunch() : null;
       if (!launch) return json({ error: 'No disponible' }, 404);
-      return json({ launch, ...mcpCommands(launch), dataDir, platform: process.platform });
+      const http = mcpHttp ? mcpHttp.status() : null;
+      return json({ launch, ...mcpCommands(launch), clients: clientConfigs(launch, http && http.url), dataDir, platform: process.platform });
+    }
+
+    // MCP por HTTP: estado (nunca lleva el token), encender/apagar/puerto y lectura del token. Las órdenes exigen una cabecera propia,
+    // que otra web no puede mandar sin un permiso CORS que esta API nunca concede.
+    if (url.startsWith('/api/mcp-http')) {
+      if (!mcpHttp) return json({ error: 'No disponible' }, 404);
+      if (url === '/api/mcp-http' && req.method === 'GET') return json(mcpHttp.status());
+      if (req.method !== 'POST') return json({ error: 'Ruta desconocida' }, 404);
+      if (req.headers['x-mueblecad'] !== '1') { req.resume(); return json({ error: 'Falta la cabecera de la app.' }, 403); }
+      res.setHeader('cache-control', 'no-store');
+      if (url === '/api/mcp-http/token') { req.resume(); return json({ token: mcpHttp.token() }); }
+      if (url !== '/api/mcp-http') { req.resume(); return json({ error: 'Ruta desconocida' }, 404); }
+      try {
+        const o = JSON.parse((await readBuffer(req, 4096)).toString());
+        if (o.action === 'start') return json(await mcpHttp.start());
+        if (o.action === 'stop') return json(await mcpHttp.stop());
+        if (o.action === 'regenerate') return json(await mcpHttp.regenerate());
+        if (o.action === 'config') return json(await mcpHttp.configure({ port: o.port, autoStart: o.autoStart }));
+        return json({ error: 'Acción desconocida' }, 400);
+      } catch (e) { return json({ error: String(e.message || e) }, 400); }
     }
 
     if (url === '/api/project' && req.method === 'GET') return json({ rev: rev(), project: readCurrent() });
@@ -190,6 +237,30 @@ module.exports = function createApi(dataDir, opts = {}) {
     if (url === '/api/templates' && req.method === 'PUT') {
       fs.writeFileSync(TEMPLATES, JSON.stringify(JSON.parse(await readBody(req)), null, 2));
       return json({ ok: true });
+    }
+
+    // Perfiles de corte y medidas de plancha de referencia (src/core/cutProfiles.ts). null = nunca guardados: la app usa los de ejemplo.
+    if (url === '/api/cut-profiles' && req.method === 'GET') {
+      if (!fs.existsSync(CUT_PROFILES)) return json(null);
+      try { return json(JSON.parse(fs.readFileSync(CUT_PROFILES, 'utf8'))); } catch { return json({ error: 'perfiles-corte.json está dañado: corrígelo o bórralo.' }, 500); }
+    }
+    if (url === '/api/cut-profiles' && req.method === 'PUT') {
+      let lib;
+      try { lib = JSON.parse(await readBody(req)); } catch { return json({ error: 'JSON no válido' }, 400); }
+      if (!lib || !Array.isArray(lib.profiles) || !Array.isArray(lib.presets)) return json({ error: 'Faltan profiles o presets.' }, 400);
+      tx.escribirAtomico(CUT_PROFILES, JSON.stringify(lib, null, 2));
+      return json({ ok: true });
+    }
+    // Plantillas de exportación de cortes (una por archivo). Escribir y borrar, solo desde este equipo.
+    if (url === '/api/cut-templates' && req.method === 'GET') return json({ items: pc.leerPlantillas(dataDir) });
+    const ct = /^\/api\/cut-templates\/([a-z0-9-]{1,60})$/.exec(url);
+    if (ct && (req.method === 'PUT' || req.method === 'DELETE')) {
+      if (!tx.soloLocal(req)) { req.resume(); return json({ error: 'Solo se pueden modificar las plantillas desde este equipo.' }, 403); }
+      try {
+        if (req.method === 'DELETE') return json({ ok: pc.borrarPlantilla(dataDir, ct[1]) });
+        pc.guardarPlantilla(dataDir, ct[1], JSON.parse((await readBuffer(req, pc.MAX_BYTES)).toString('utf8')));
+        return json({ ok: true });
+      } catch (e) { return json({ error: String(e.message || e) }, 400); }
     }
 
     if (url === '/api/screenshot' && req.method === 'POST') {
@@ -249,11 +320,9 @@ module.exports = function createApi(dataDir, opts = {}) {
       }
     }
 
-    // Biblioteca de texturas: lectura libre; subir, crear, editar y borrar solo desde este equipo (nunca desde la red).
+    // Biblioteca de texturas.
     if (url === '/api/texturas' && (req.method === 'GET' || req.method === 'HEAD')) return json({ version: 1, items: readCatalog() });
 
-    const escribe = (url === '/api/textura' && req.method === 'POST') || (url.startsWith('/api/texturas') && ['POST', 'PUT', 'DELETE'].includes(req.method));
-    if (escribe && !tx.soloLocal(req)) { req.resume(); return json({ error: 'Solo se puede modificar la biblioteca desde este equipo.' }, 403); }
 
     // Subida de una imagen: cuerpo = bytes del archivo; datos en la URL (nombre, titulo, w, h, junta, colorJunta, categoria, veta, patron).
     if (url === '/api/textura' && req.method === 'POST') {
@@ -341,5 +410,7 @@ module.exports = function createApi(dataDir, opts = {}) {
     }
 
     return json({ error: 'Ruta desconocida' }, 404);
-  };
+  }
+  handle.mcpHttp = mcpHttp;
+  return handle;
 };

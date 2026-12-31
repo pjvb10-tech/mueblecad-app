@@ -1,0 +1,13 @@
+main { max-width: 760px; margin: 0 auto; padding: 0 16px 48px; }
+#entrada { min-height: 100dvh; display: grid; align-content: center; gap: 20px; max-width: 380px; }
+#entrada .logo { font-size: 24px; } form { display: grid; gap: 8px; } label { font-weight: 600; } form .primario { margin-top: 4px; }
+#panel > header { display: flex; justify-content: space-between; align-items: center; padding: 14px 0; }
+.resumen { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin: 8px 0 20px; } h1 { font-size: 24px; }
+#mensaje { border-radius: 8px; padding: 12px 14px; margin-bottom: 16px; background: var(--accent-soft); } #mensaje.mal { background: #fde8e8; color: #9b1c1c; }
+.proyecto { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; display: grid; gap: 14px; }
+.proyecto h2 { font-size: 18px; overflow-wrap: anywhere; } .proyecto h3 { font-size: 15px; margin-bottom: 4px; }
+.fila { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .proyecto .aviso { display: grid; gap: 8px; justify-items: start; }
+.lineas { list-style: none; margin: 0 0 8px; padding: 0; } .lineas li { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .lineas small { display: block; color: var(--muted); } .lineas button { flex: none; }
+dialog { border: 0; border-radius: 14px; padding: 20px; width: 460px; max-width: calc(100vw - 24px); box-shadow: 0 20px 50px rgba(15,23,42,.3); } dialog::backdrop { background: rgba(15,23,42,.45); }
+dialog h2 { font-size: 18px; } dialog form { gap: 14px; } dialog form > div { display: grid; gap: 6px; } dialog select { width: 100%; }
+dialog .acciones { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; } .marcar { display: flex; gap: 10px; align-items: center; min-height: 44px; font-weight: 400; } .marcar input { width: 22px; height: 22px; flex: none; }

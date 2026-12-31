@@ -118,6 +118,68 @@ export interface Part {
   rebates?: Rebate[];
   /** Capa propia; si falta se deduce del nombre. */
   layer?: string;
+  /** Espesor del tapacanto (mm): un número para todos sus cantos, o por canto. `edges` sigue diciendo cuántos cantos llevan. Falta = el de los ajustes de corte. Ver docs/cortes.md. */
+  edgeBand?: number | EdgeBand;
+  /** Veta en el corte: 'largo' = la veta corre a lo largo de la pieza, 'ancho' = a lo ancho, 'libre' = se puede girar. Falta = hereda del material y los ajustes. */
+  grain?: CutGrain;
+}
+
+export type CutGrain = 'largo' | 'ancho' | 'libre';
+/** Espesor del tapacanto por canto (mm, 0 = sin canto): l1 = canto largo de v mínimo, l2 = de v máximo; a1 = canto corto de u mínimo, a2 = de u máximo. */
+export interface EdgeBand { l1?: number; l2?: number; a1?: number; a2?: number }
+
+export type SheetSide = 'left' | 'right' | 'top' | 'bottom';
+/** Todo lo que cambia los cortes. Ver src/core/cutSettings.ts (valores por omisión y herencia) y docs/cortes.md. */
+export interface CutSettings {
+  /** Grosor de la sierra: lo que se pierde en cada corte (mm). */
+  kerf: number;
+  /** Refilado (mm) que se descarta en cada lado de la plancha. */
+  trim: Record<SheetSide, number>;
+  /** Si el corte de refilado de ese lado consume ADEMÁS un grosor de sierra (si no, la sierra va dentro del refilado). */
+  trimKerf: Record<SheetSide, boolean>;
+  /** Sobremedida que se suma al largo y al ancho de cada pieza (mm); negativa = holgura que se resta. */
+  oversize: number;
+  /** Descontar el tapacanto: medida de corte = medida terminada − espesores de canto. */
+  discountEdge: boolean;
+  /** Espesor de tapacanto para los cantos que no indican el suyo (mm). */
+  edgeThickness: number;
+  respectGrain: boolean;
+  /** Permitir girar las piezas sin veta. */
+  allowRotate: boolean;
+  /** Dirección del primer corte respecto de la plancha: a lo largo de su lado largo, de su lado corto, o la que mejor resulte. */
+  firstCut: 'auto' | 'largo' | 'ancho';
+  /** Máximo de etapas de guillotina (cambios de dirección), 0 = sin límite, mínimo 2. El refilado no cuenta. */
+  maxStages: number;
+  /** Tamaño mínimo para que un sobrante se considere útil (mm). */
+  minOffcut: { length: number; width: number };
+  /** Criterio para elegir entre distribuciones con las mismas planchas. */
+  objective: 'planchas' | 'sobrante' | 'cortes';
+}
+export type CutSettingsPatch = Partial<Omit<CutSettings, 'trim' | 'trimKerf' | 'minOffcut'>> & {
+  trim?: Partial<CutSettings['trim']>; trimKerf?: Partial<CutSettings['trimKerf']>; minOffcut?: Partial<CutSettings['minOffcut']>;
+};
+
+/** Medida de plancha disponible de un material, o un retazo (sobrante) que se gasta antes que las planchas enteras. */
+export interface StockSheet {
+  id: string;
+  name?: string;
+  w: number;
+  h: number;
+  /** Cantidad disponible; falta = sin límite (un retazo sin cantidad es 1). */
+  qty?: number;
+  price?: number;
+  offcut?: boolean;
+  /** La veta corre por el lado corto de esta plancha (lo normal es por el lado largo). */
+  grainShort?: boolean;
+}
+
+/** Ajustes de corte guardados en el proyecto. El grosor de sierra general sigue en Project.kerf. */
+export interface ProjectCut {
+  /** Nombre del último perfil aplicado (informativo). */
+  profile?: string;
+  settings?: Omit<CutSettingsPatch, 'kerf'>;
+  /** Por id de material: ajustes que reemplazan a los generales, y planchas y retazos disponibles. */
+  materials?: Record<string, { settings?: CutSettingsPatch; sheets?: StockSheet[] }>;
 }
 
 /** Parámetros con los que se generó un mueble; permiten volver a generarlo con otras medidas. */
@@ -204,6 +266,8 @@ export interface Project {
   drawings?: Drawing[];
   /** Vistas guardadas con nombre (cámara 3D o encuadre 2D) para restaurarlas o exportarlas. Ver src/core/savedViews.ts. */
   views?: SavedView[];
+  /** Ajustes de corte (refilado, tapacanto, planchas disponibles...). Falta = se corta como siempre: solo `kerf`. Ver docs/cortes.md. */
+  cut?: ProjectCut;
 }
 
 /** Vista guardada: cámara 3D (posición, objetivo, ortográfica y capas apagadas) o encuadre de un dibujo 2D. */

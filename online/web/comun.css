@@ -1,0 +1,21 @@
+:root {
+  --bg: #f3f5f8; --panel: #ffffff; --line: #e1e5ec; --text: #1f2937; --muted: #5b6472;
+  --accent: #2f6fed; --accent-soft: #e6eefe; --danger: #c81e1e; --warn: #92400e; --warn-bg: #fef3c7;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; font: 16px/1.45 system-ui, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+button, select, input, textarea { font: inherit; color: inherit; }
+button, select, .boton { min-height: 44px; min-width: 44px; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; cursor: pointer; touch-action: manipulation; }
+input:not([type=checkbox]):not([type=file]), textarea { min-height: 44px; width: 100%; background: #fff; border: 1px solid #c8ced8; border-radius: 8px; padding: 9px 12px; }
+button.primario { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button.peligro { color: var(--danger); }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 3px solid #9dbcf8; outline-offset: 1px; }
+@media (hover: hover) { button:not(.primario):not(:disabled):hover { background: #f1f4f9; } button.primario:hover { background: #2561d4; } }
+.logo { font-weight: 700; font-size: 18px; } .logo span { color: var(--accent); }
+.tenue { color: var(--muted); }
+.aviso { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 10px 12px; }
+.error { color: var(--danger); }
+h1, h2, h3, p { margin: 0; }

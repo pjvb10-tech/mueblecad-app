@@ -1,7 +1,8 @@
 import { edgeMeters } from './edges';
 import { nest, type NestingResult } from './nesting';
 import { isSolid } from './solids';
-import { defaultHardware, type HardwareItem, type Project } from './types';
+import { defaultHardware, type HardwareItem, type Project, type StockSheet } from './types';
+import { fmtMm } from './units';
 
 export interface BudgetLine {
   label: string;
@@ -16,17 +17,30 @@ export interface Budget {
   total: number;
 }
 
+export interface SheetGroup { material: string; label: string; qty: number; price: number; stock?: StockSheet }
+
+/** Planchas usadas agrupadas por material y medida, con su precio. Los retazos cuestan 0 salvo que tengan precio propio. */
+export function sheetGroups(project: Project, result: NestingResult): SheetGroup[] {
+  const out: SheetGroup[] = [];
+  for (const m of project.materials) {
+    for (const s of result.sheets) {
+      if (s.material.id !== m.id) continue;
+      const hit = out.find((g) => g.material === m.id && g.stock?.id === s.stock?.id);
+      if (hit) { hit.qty++; continue; }
+      const k = s.stock;
+      const label = k ? `${m.name} · ${k.offcut ? 'retazo ' : ''}${fmtMm(k.w)} × ${fmtMm(k.h)}` : m.name;
+      out.push({ material: m.id, label, qty: 1, price: s.material.price ?? 0, ...(k ? { stock: k } : {}) });
+    }
+  }
+  return out;
+}
+
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export function budget(project: Project, result: NestingResult = nest(project)): Budget {
   const lines: BudgetLine[] = [];
-  const counts = new Map<string, number>();
-  for (const s of result.sheets) counts.set(s.material.id, (counts.get(s.material.id) ?? 0) + 1);
-  for (const m of project.materials) {
-    const qty = counts.get(m.id);
-    if (!qty) continue;
-    const unitPrice = m.price ?? 0;
-    lines.push({ label: m.name, qty, unit: 'plancha', unitPrice, total: round2(qty * unitPrice) });
+  for (const g of sheetGroups(project, result)) {
+    lines.push({ label: g.label, qty: g.qty, unit: 'plancha', unitPrice: g.price, total: round2(g.qty * g.price) });
   }
   const meters = round2(project.parts.reduce((s, p) => s + edgeMeters(p), 0));
   if (meters > 0) {

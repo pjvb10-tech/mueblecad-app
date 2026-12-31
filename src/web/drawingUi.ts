@@ -14,6 +14,7 @@ import { formDialog } from './drawingDialogs';
 import { buildExtrusions, isExtrudable } from './drawingExtrude';
 import { drawingLineSets } from './drawing3d';
 import type { DrawingIoHandlers, DrawingPreview, DrawingToolApi, DrawingToolController } from './drawingHooks';
+import { acceptList } from '../core/formats/detect';
 import { esc } from './drawingRender';
 import { setupEntityTable } from './drawingTable';
 import { DrawingView, type FlashEntity } from './drawingView';
@@ -95,7 +96,7 @@ export function setupDrawings(ctx: DrawingsCtx): DrawingsUi {
       <button id="d2Fit" title="Encuadrar todo el dibujo en la ventana">Ajustar</button>
       <span class="spacer"></span>
       <div class="d2-io" title="Importar y exportar (se conectan con setIoHandlers)">
-        <button id="d2ImpDxf" disabled title="Importar DXF: próximamente">Importar DXF</button><button id="d2ExpDxf" disabled title="Exportar DXF: próximamente">Exportar DXF</button>
+        <button id="d2ImpDxf" disabled title="Importar plano: próximamente">Importar plano</button><button id="d2ExpDxf" disabled title="Exportar DXF o DWG: próximamente">Exportar DXF / DWG</button>
         <button id="d2ExpPdf" disabled title="Exportar PDF: próximamente">Exportar PDF</button>
         <input id="d2File" type="file" hidden />
       </div>
@@ -294,7 +295,7 @@ export function setupDrawings(ctx: DrawingsCtx): DrawingsUi {
 
   // --- importar / exportar (ganchos) --------------------------------------------------
 
-  const ioButtons: [string, keyof DrawingIoHandlers, string][] = [['d2ImpDxf', 'importDxf', 'Importar DXF'], ['d2ExpDxf', 'exportDxf', 'Exportar DXF'], ['d2ExpPdf', 'exportPdf', 'Exportar PDF']];
+  const ioButtons: [string, keyof DrawingIoHandlers, string][] = [['d2ImpDxf', 'importDxf', 'Importar plano'], ['d2ExpDxf', 'exportDxf', 'Exportar DXF / DWG'], ['d2ExpPdf', 'exportPdf', 'Exportar PDF']];
   function paintIo(): void {
     for (const [id, key, label] of ioButtons) {
       const b = $<HTMLButtonElement>(id);
@@ -310,7 +311,7 @@ export function setupDrawings(ctx: DrawingsCtx): DrawingsUi {
       try {
         if (key === 'exportDxf' || key === 'exportPdf') { const d = realActive(); if (d) await (h as (d: Drawing) => unknown)(d); return; }
         const input = $<HTMLInputElement>('d2File');
-        input.accept = '.dxf';
+        input.accept = acceptList('dibujo');
         ioFile = (f) => { void Promise.resolve((h as (f: File) => unknown)(f)).catch((e) => ctx.toast(message(e), 6000)); };
         input.value = '';
         input.click();
@@ -375,7 +376,9 @@ export function setupDrawings(ctx: DrawingsCtx): DrawingsUi {
     document.querySelectorAll<HTMLButtonElement>('[data-dim]').forEach((b) => b.classList.toggle('active', b.dataset.dim === m));
     if (m === '2d') document.querySelector<HTMLButtonElement>('[data-tab="d3"]')?.click(); // las demás pestañas tapan el lienzo
     refresh();
-    requestAnimationFrame(() => { view.resize(); window.dispatchEvent(new Event('resize')); });
+    // en el acto y no en el próximo fotograma: con la ventana minimizada o tapada no hay fotogramas (medir fuerza el cálculo del diseño)
+    view.resize();
+    window.dispatchEvent(new Event('resize'));
   }
   document.querySelectorAll<HTMLButtonElement>('[data-dim]').forEach((b) => (b.onclick = () => setMode(b.dataset.dim as '2d' | '3d')));
 

@@ -7,6 +7,7 @@ import { pickDrawing } from './mcpDrawing';
 import { resolveImportFile } from './mcpMesh';
 import { DrawingError, nextDrawingId, validateDrawings, withDrawing } from '../src/core/drawing';
 import { drawingToDxf, drawingsToDxfFiles, dxfToDrawing } from '../src/core/dxfDrawing';
+import { decodeDxfBytes } from '../src/core/formats/dxfBytes';
 import { drawingToPdf, parseScale, pdfLayout, type PdfOptions } from '../src/core/pdfDrawing';
 import { defaultHardware, type Drawing, type DrawingPlane } from '../src/core/types';
 
@@ -17,17 +18,14 @@ import { defaultHardware, type Drawing, type DrawingPlane } from '../src/core/ty
 
 const safeName = (s: string): string => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_').slice(0, 80) || 'dibujo';
 
-/** Texto de un DXF: UTF-8 y, si hay caracteres de reemplazo, Windows-1252 (los DXF R2000 suelen venir en ANSI). */
-export function decodeDxf(bytes: Uint8Array): string {
-  const utf8 = new TextDecoder('utf-8').decode(bytes);
-  return utf8.includes('�') ? new TextDecoder('windows-1252').decode(bytes) : utf8;
-}
+/** Texto de un DXF en bytes: ASCII (con su página de códigos) o binario. */
+export const decodeDxf = decodeDxfBytes;
 
 export function registerDrawingIoTools(kit: Kit, store: Store, dataDir: string): void {
   const exportDir = () => { const d = path.join(dataDir, 'export'); fs.mkdirSync(d, { recursive: true }); return d; };
 
   kit.write('import_dxf',
-    'Importa un DXF (de AutoCAD, LibreCAD, etc.; DWG no: conviértelo a DXF) como un dibujo 2D NUEVO del proyecto. El archivo va en la carpeta "importar" dentro de la carpeta de datos (path="plano.dxf") o se pasa su contenido en text. units: auto (usa $INSUNITS; sin unidades se asume mm), mm, cm, m, in o ft. Devuelve el id del dibujo, advertencias (tipos no soportados, unidades asumidas) y estadísticas. EN: import a DXF as a new drawing.',
+    'Importa un DXF (de AutoCAD, LibreCAD, etc.; ASCII o binario; para DWG, PDF, SVG o PLT usa import_file) como un dibujo 2D NUEVO del proyecto. El archivo va en la carpeta "importar" dentro de la carpeta de datos (path="plano.dxf") o se pasa su contenido en text. units: auto (usa $INSUNITS; sin unidades se asume mm), mm, cm, m, in o ft. Devuelve el id del dibujo, advertencias (tipos no soportados, unidades asumidas) y estadísticas. EN: import a DXF as a new drawing.',
     {
       path: z.string().optional().describe('Archivo dentro de la carpeta "importar" de los datos'),
       text: z.string().optional().describe('Contenido del DXF (alternativa a path)'),

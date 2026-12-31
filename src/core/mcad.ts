@@ -1,3 +1,4 @@
+import { validateProjectCut } from './cutSettings';
 import type { Project } from './types';
 
 /**
@@ -51,13 +52,20 @@ export function parseMcad(text: string): Project {
   let data: unknown;
   try { data = JSON.parse(text.replace(/^﻿/, '')); } catch { throw new McadError('El archivo no es un JSON válido.'); }
   if (!isObj(data)) throw new McadError('El archivo no es un proyecto de MuebleCAD.');
-  if (data.formato !== MCAD_FORMAT) { assertProject(data); return data; } // JSON plano antiguo
+  if (data.formato !== MCAD_FORMAT) { assertProject(data); return checkCut(data); } // JSON plano antiguo
   const version = data.version;
   if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) throw new McadError('Versión de archivo .mcad no válida.');
   if (version > MCAD_VERSION) throw new McadError(`El archivo se creó con una versión más nueva de MuebleCAD (formato ${version}); actualiza la aplicación para abrirlo.`);
   if (!isObj(data.project)) throw new McadError('El archivo .mcad no contiene un proyecto.');
   const project = migrateProject(data.project, version);
   assertProject(project);
+  return checkCut(project);
+}
+
+/** Los ajustes de corte son opcionales y no cambian la versión del formato: un archivo sin `cut` se lee igual que siempre. Si vienen, deben ser válidos. */
+function checkCut(project: Project): Project {
+  const err = validateProjectCut(project.cut);
+  if (err) throw new McadError(`Ajustes de corte del archivo no válidos: ${err}`);
   return project;
 }
 

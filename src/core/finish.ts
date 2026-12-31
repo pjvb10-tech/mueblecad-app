@@ -1,5 +1,6 @@
 import type { FloorPlan, Project } from './types';
 import { isTextureName, roomFloorRects, roomRaster } from './floor';
+import { wallRuns } from './ids';
 import type { FloorRect } from './floor';
 
 /** Categorías de la biblioteca de texturas. */
@@ -195,6 +196,35 @@ export function roomWallFaces(plan: FloorPlan, roomId: string): WallFace[] {
   return out;
 }
 
+/** Parte las caras de una habitación según el tramo de muro que tienen detrás y dice su clave (P#/I# de wallRuns; sin clave si no hay tramo). */
+export function facesByWall(plan: FloorPlan, roomId: string): (WallFace & { wall?: string })[] {
+  const runs = wallRuns(plan);
+  const out: (WallFace & { wall?: string })[] = [];
+  for (const f of roomWallFaces(plan, roomId)) {
+    const hz = f.axis === 'z';
+    const back = runs
+      .filter((w) => w.horiz === hz && Math.abs((hz ? (f.n === 1 ? w.z1 : w.z0) : (f.n === 1 ? w.x1 : w.x0)) - f.c) < 15)
+      .map((w) => ({ id: w.id, a0: Math.max(f.a0, hz ? w.x0 : w.z0), a1: Math.min(f.a1, hz ? w.x1 : w.z1) }))
+      .filter((w) => w.a1 - w.a0 > 1)
+      .sort((p, q) => p.a0 - q.a0);
+    let cur = f.a0;
+    for (const w of back) {
+      const a0 = Math.max(cur, w.a0);
+      if (w.a1 - a0 < 1) continue;
+      if (a0 - cur > 10) out.push({ ...f, a0: cur, a1: a0 }); // tramo sin muro conocido detrás
+      out.push({ ...f, a0: a0 - cur > 10 ? a0 : cur, a1: w.a1, wall: w.id });
+      cur = w.a1;
+    }
+    const last = out[out.length - 1];
+    if (f.a1 - cur > 10) out.push({ ...f, a0: cur });
+    else if (back.length && last) last.a1 = f.a1; // holgura de la cuadrícula
+  }
+  return out;
+}
+
+/** Aspecto de un muro cuyo acabado está por definir: liso y neutro. */
+const PENDING: Resolved = { key: 'por definir', color: '#eceae6', w: 600, h: 600, junta: 0, colorJunta: '#eceae6', veta: 0, patron: 'recto', dx: 0, dy: 0 };
+
 export interface Span { u0: number; u1: number; y0: number; y1: number }
 
 /**
@@ -300,12 +330,13 @@ const bucket = (b: Buckets, r: Resolved) => {
   return x.q;
 };
 
-/** Revestimiento de muros de una habitación, agrupado por material (clave de la superficie resuelta). */
-export function roomWallGeometry(plan: FloorPlan, roomId: string, rf: RoomFinish | undefined, catalog: TextureItem[], buckets: Buckets) {
+/** Revestimiento de muros de una habitación, agrupado por material (clave de la superficie resuelta). `pending`: claves de muro con el acabado por definir, que van lisas. */
+export function roomWallGeometry(plan: FloorPlan, roomId: string, rf: RoomFinish | undefined, catalog: TextureItem[], buckets: Buckets, pending: string[] = []) {
   if (!rf?.walls) return;
   const panelH = plan.panelH ?? 2440;
-  for (const f of roomWallFaces(plan, roomId)) {
-    const r = resolveSurface(wallSurface(rf, f.side), catalog);
+  const faces: (WallFace & { wall?: string })[] = pending.length ? facesByWall(plan, roomId) : roomWallFaces(plan, roomId);
+  for (const f of faces) {
+    const r = f.wall && pending.includes(f.wall) ? PENDING : resolveSurface(wallSurface(rf, f.side), catalog);
     if (!r) continue;
     const spans = claddingRects(f.a0, f.a1, Math.min(panelH, r.altura ?? panelH), faceOpenings(plan, f));
     if (spans.length) wallQuads(f, spans, r, bucket(buckets, r));

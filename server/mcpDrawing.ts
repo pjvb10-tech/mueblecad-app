@@ -284,7 +284,7 @@ export const COMMANDS: Command[] = [
   // ---- editar
   {
     name: 'update_entity', mode: 'write', desc: 'Cambia campos de una entidad (no id ni type): patch = {a, b, pts, r, s, h, layer, color…}; color:null vuelve a PorCapa. Se valida el resultado. EN: edit an entity.',
-    shape: { drawing: dref, id: z.string(), patch: z.record(z.unknown()).describe('Campos a cambiar, p. ej. {"r": 250} o {"layer":"Cotas","color":null}') },
+    shape: { drawing: dref, id: z.string(), patch: z.record(z.string(), z.unknown()).describe('Campos a cambiar, p. ej. {"r": 250} o {"layer":"Cotas","color":null}') },
     run: (p, a) => { const d = pickDrawing(p, a.drawing); put(p, updateEntity(d, a.id, a.patch)); return getEntity(pickDrawing(p, d.id), a.id); },
   },
   {
@@ -514,6 +514,6 @@ export function registerDrawingTools(kit: Kit, store: Store): void {
     { command: z.string().optional().describe('Solo este comando') },
     ({ command }) => listCommands(command as string | undefined));
   kit.write('drawing_execute', 'Ejecuta cualquier comando del dibujo 2D por nombre: {command:"draw_circle", params:{drawing:"d1", c:[0,0], r:50}}. Equivale a llamar a esa herramienta (los comandos de escritura respaldan y validan igual; dryRun va dentro de params). Para ver los comandos y sus parámetros usa drawing_list_commands. EN: run any drawing command by name.',
-    { command: z.string(), params: z.record(z.unknown()).optional() },
+    { command: z.string(), params: z.record(z.string(), z.unknown()).optional() },
     ({ command, params }) => runCommand(store, command, params ?? {}));
 }

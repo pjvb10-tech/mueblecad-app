@@ -82,13 +82,41 @@ test('SSE /api/events: avisa en menos de 1 s cuando el agente cambia project.jso
 test('/api/mcp-info y mcpCommands: comando con las rutas de la instalación', async () => {
   await withServer(async (base) => {
     const info = await (await fetch(`${base}/api/mcp-info`)).json() as { claudeCode: string; json: string };
-    assert.match(info.claudeCode, /^claude mcp add mueblecad /);
+    assert.match(info.claudeCode, /^claude mcp add --env .* mueblecad -- /);
     assert.ok(info.claudeCode.includes('MuebleCAD.exe') && info.claudeCode.includes('mcp.cjs') && info.claudeCode.includes('ELECTRON_RUN_AS_NODE=1'));
     const cfg = JSON.parse(info.json) as { mcpServers: { mueblecad: { env: Record<string, string> } } };
     assert.equal(cfg.mcpServers.mueblecad.env.MUEBLECAD_DATA, 'C:\\Datos');
   });
   const posix = { command: '/Apps/Mi App/MuebleCAD', args: ["/Datos/o'k/mcp.cjs"], env: { MUEBLECAD_DATA: "/Datos/o'k" } };
-  assert.equal(mcpCommands(posix, 'linux').claudeCode, "claude mcp add mueblecad -e 'MUEBLECAD_DATA=/Datos/o'\\''k' -- '/Apps/Mi App/MuebleCAD' '/Datos/o'\\''k/mcp.cjs'");
+  assert.equal(mcpCommands(posix, 'linux').claudeCode, "claude mcp add --env 'MUEBLECAD_DATA=/Datos/o'\\''k' --transport stdio mueblecad -- '/Apps/Mi App/MuebleCAD' '/Datos/o'\\''k/mcp.cjs'");
   const win = { command: 'C:\\A B\\M.exe', args: ['C:\\D\\mcp.cjs'], env: { MUEBLECAD_DATA: 'C:\\D' } };
-  assert.equal(mcpCommands(win, 'win32').claudeCode, 'claude mcp add mueblecad -e "MUEBLECAD_DATA=C:\\D" -- "C:\\A B\\M.exe" "C:\\D\\mcp.cjs"');
+  assert.equal(mcpCommands(win, 'win32').claudeCode, 'claude mcp add --env "MUEBLECAD_DATA=C:\\D" --transport stdio mueblecad -- "C:\\A B\\M.exe" "C:\\D\\mcp.cjs"');
+});
+
+test('todas las rutas de la API rechazan Host y Origin ajenos y no se guardan en caché', async () => {
+  // las rutas salen del propio api.cjs: una nueva queda cubierta sola
+  const src = fs.readFileSync(path.join(import.meta.dirname, 'api.cjs'), 'utf8');
+  const routes = new Set([...src.matchAll(/'(\/api\/[a-z0-9/-]+)'/g)].map((m) => m[1].endsWith('/') ? m[1] + 'x.png' : m[1]));
+  for (const r of ['/api/cut-templates/p-1', '/api/texturas/t1', '/api/no-existe']) routes.add(r);
+  for (const r of ['/api/project', '/api/cut-profiles', '/api/cut-templates', '/api/export-file', '/api/export-orders', '/api/dwg', '/api/mcp-http', '/api/mcp-http/token', '/api/events']) assert.ok(routes.has(r), r);
+  await withServer(async (base, dir) => {
+    const port = Number(new URL(base).port), before = fs.readdirSync(dir, { recursive: true }).sort();
+    const send = (method: string, url: string, headers: Record<string, string>) => new Promise<http.IncomingMessage>((ok, no) => {
+      const q = http.request({ host: '127.0.0.1', port, method, path: url, headers }, (r) => { r.resume(); ok(r); });
+      q.on('error', no); q.end(method === 'GET' || method === 'DELETE' ? undefined : '{}');
+    });
+    for (const url of routes) for (const method of ['GET', 'POST', 'PUT', 'DELETE']) {
+      for (const headers of [{ host: 'malo.example' }, { host: `127.0.0.1.malo.example:${port}` }, { origin: 'https://malo.example' }, { origin: 'null' }, { origin: `http://127.0.0.1:${port + 1}` }] as Record<string, string>[]) {
+        const r = await send(method, url, { 'x-mueblecad': '1', ...headers });
+        assert.equal(r.statusCode, 403, `${method} ${url} ${JSON.stringify(headers)}`);
+        assert.equal(r.headers['cache-control'], 'no-store');
+        assert.ok(!Object.keys(r.headers).some((k) => k.startsWith('access-control-')));
+      }
+    }
+    assert.deepEqual(fs.readdirSync(dir, { recursive: true }).sort(), before, 'nada se escribió');
+    for (const url of ['/api/project', '/api/projects', '/api/templates', '/api/cut-profiles', '/api/cut-templates', '/api/export-orders', '/api/dwg', '/api/mcp-info']) {
+      const r = await send('GET', url, {});
+      assert.deepEqual([r.statusCode, r.headers['cache-control']], [200, 'no-store'], url);
+    }
+  });
 });

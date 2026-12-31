@@ -1,5 +1,7 @@
 import { assignOpenings, cropPlan, detectRoom, parsePlan, planBounds, rotatePlan, scalePlan, toFloorPlan, type RawPlan, type Unit } from '../core/plan';
+import { decodeDxfBytes } from '../core/formats/dxfBytes';
 import type { FloorPlan, Project } from '../core/types';
+import { Cancelled, withFormats } from './formatsClient';
 
 interface Ctx {
   getProject: () => Project;
@@ -16,12 +18,15 @@ const input = (id: string) => $<HTMLInputElement>(id);
 
 const msgEl = () => $('plMsg');
 
-/** Convierte un .dwg a texto DXF con el convertidor local (LibreDWG) que expone la API. */
+/** Convierte un .dwg a texto DXF con el lector incluido; si falla, con el dwg2dxf externo que haya instalado el usuario. */
 async function dwgToDxf(file: File): Promise<string> {
   msgEl().textContent = 'Convirtiendo el DWG…';
+  let first: Error;
+  try { return await withFormats('Convirtiendo el DWG…', async (s) => s.dwgToDxf(new Uint8Array(await file.arrayBuffer()))); }
+  catch (e) { if (e instanceof Cancelled) throw e; first = e as Error; }
   const r = await fetch('/api/dwg', { method: 'POST', body: await file.arrayBuffer() });
   const body = await r.json();
-  if (r.status === 501) throw new Error(`Para abrir .dwg falta el convertidor LibreDWG (dwg2dxf.exe). Descomprímelo en «${body.folder}» y vuelve a intentarlo, o guarda el plano como DXF desde AutoCAD.`);
+  if (r.status === 501) throw first;
   if (!r.ok) throw new Error(body.error || 'No pude convertir el DWG.');
   return body.dxf as string;
 }
@@ -212,7 +217,7 @@ export function setupPlanDialog(ctx: Ctx) {
     const f = input('plFile').files?.[0];
     if (!f) return;
     try {
-      raw = parsePlan(/\.dwg$/i.test(f.name) ? await dwgToDxf(f) : await f.text());
+      raw = parsePlan(/\.dwg$/i.test(f.name) ? await dwgToDxf(f) : decodeDxfBytes(new Uint8Array(await f.arrayBuffer())));
       fileName = f.name.replace(/\.(dxf|dwg)$/i, '');
       input('plUnit').value = raw.unit;
       $('plInfo').textContent = raw.unitKnown ? 'Unidades leídas del archivo.' : 'El archivo no dice sus unidades: revisa que sean las correctas.';

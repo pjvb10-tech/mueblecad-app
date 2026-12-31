@@ -19,3 +19,6 @@ Thumbs.db
 # Herramientas externas que no se redistribuyen (dwg2dxf de LibreDWG)
 herramientas/
 dist-mcp
+
+# Salida de la versión en línea (npm run online:build)
+.vercel/

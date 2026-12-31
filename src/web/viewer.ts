@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { FloorPlan, Part, PlanOpening, PlanPanel, Project, Room, RoomOpening, Vec3 } from '../core/types';
 import { outline, panelAxes } from '../core/shapes';
-import { openingIds, wallRuns } from '../core/ids';
+import { openingIds, wallAt, wallRuns } from '../core/ids';
 import { isShaped } from '../core/nesting';
 import { isRotated, partCenter, rotationMatrix, solidSpec } from '../core/solids';
 import { buildMeshGeometry, buildSolidGeometry } from './solidGeometry';
@@ -26,6 +26,10 @@ export interface ViewState {
   showFloors?: boolean;
   /** Biblioteca de texturas (texturas/catalogo.json). */
   catalog?: TextureItem[];
+  /** Muros con el acabado por definir, por habitación (claves P#/I# de wallRuns): se pintan lisos, sin textura. */
+  pendingWalls?: Record<string, string[]>;
+  /** Rótulos de notas en el espacio. */
+  notes?: { pos: Vec3; text: string }[];
 }
 
 /** Resaltado temporal de una pieza que cambió (nueva, modificada o borrada): caja translúcida con aristas que pulsa y se desvanece. */
@@ -33,6 +37,18 @@ export interface FlashItem { min: Vec3; max: Vec3; kind: 'new' | 'edit' | 'del' 
 const FLASH_COLORS = { new: 0x16a34a, edit: 0xf59e0b, del: 0xdc2626 };
 
 interface Label { pos: THREE.Vector3; text: string; follow: boolean; el: HTMLElement }
+
+/** Opciones del visor; sin ellas se comporta como en la aplicación de escritorio. Las usa el visor en línea (online/web). */
+export interface ViewerOptions {
+  /** Solo mirar: no se arrastran piezas, la cámara no baja del piso y se dibuja solo cuando algo cambia (ahorra batería en el celular), en el fotograma que da `nextFrame`. */
+  readOnly?: { nextFrame: (draw: () => void) => void };
+  /** Tope de densidad de píxeles (2 por omisión). */
+  maxPixelRatio?: number;
+  /** Lado del mapa de sombras (2048 por omisión). */
+  shadowSize?: number;
+  /** Carga de las imágenes de acabados; por omisión, la API local. */
+  loadImage?: (file: string) => Promise<HTMLImageElement | null>;
+}
 
 /** Alcance del imán (px de pantalla) a bordes de otras piezas y a puntos al medir. */
 const SNAP_PX = 10;
@@ -96,15 +112,17 @@ export class Viewer {
   onGridStep: (mm: number) => void = () => {};
   onMeasure: (copyText: string | null) => void = () => {};
 
-  constructor(private canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+  private pendingFrame = false;
+
+  constructor(private canvas: HTMLCanvasElement, private opts: ViewerOptions = {}) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: !opts.readOnly });
+    this.renderer.setPixelRatio(Math.min(opts.maxPixelRatio ?? 2, window.devicePixelRatio));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene.background = new THREE.Color('#eef1f5');
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0xb8bec8, 1.5));
     this.sun.position.set(2500, 6000, 4500);
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(opts.shadowSize ?? 2048, opts.shadowSize ?? 2048);
     Object.assign(this.sun.shadow.camera, { left: -6000, right: 6000, top: 6000, bottom: -6000, near: 100, far: 20000 });
     this.sun.shadow.bias = -0.0005;
     this.scene.add(this.sun);
@@ -127,12 +145,39 @@ export class Viewer {
     canvas.parentElement!.appendChild(this.overlay);
 
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement!);
+    window.addEventListener('resize', () => this.resize()); // al cambiar de modo con la ventana oculta: ResizeObserver no avisa sin fotogramas
     canvas.addEventListener('pointerdown', (e) => this.pointerDown(e));
     window.addEventListener('pointermove', (e) => this.pointerMove(e));
     window.addEventListener('pointerup', (e) => this.pointerUp(e));
+    if (opts.readOnly) {
+      this.renderer.shadowMap.autoUpdate = false; // la escena no se mueve: las sombras se calculan al cambiar el contenido
+      this.controls.maxPolarAngle = Math.PI / 2 - 0.02;
+      this.controls.minDistance = 300;
+      this.controls.maxDistance = 90000;
+      this.controls.addEventListener('change', () => this.invalidate());
+      this.invalidate();
+      return;
+    }
     this.renderer.setAnimationLoop(() => {
       this.controls.update();
       this.tickFlashes();
+      this.hideNearWalls();
+      this.updateGrid();
+      this.renderer.render(this.scene, this.camera);
+      this.placeLabels();
+    });
+  }
+
+  /** Solo lectura: pide un fotograma. La inercia de la cámara emite «change» y va pidiendo los siguientes hasta detenerse. */
+  private invalidate() {
+    if (!this.opts.readOnly || this.pendingFrame) return;
+    this.pendingFrame = true;
+    this.opts.readOnly.nextFrame(() => {
+      this.pendingFrame = false;
+      this.controls.update();
+      // plano cercano según la distancia: de lejos, 10 mm no dejan precisión de profundidad para separar el piso de sus líneas
+      const near = Math.min(500, Math.max(10, this.camera.position.distanceTo(this.controls.target) / 60));
+      if (Math.abs(near - this.camera.near) > this.camera.near * 0.05) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
       this.hideNearWalls();
       this.updateGrid();
       this.renderer.render(this.scene, this.camera);
@@ -155,6 +200,7 @@ export class Viewer {
 
   /** Resalta piezas por unos segundos (cambios del agente). */
   flash(items: FlashItem[], ms = 6000) {
+    this.tickFlashes(); // con la ventana oculta no hay fotogramas que retiren los anteriores: que no se acumulen
     const now = performance.now();
     for (const it of items) {
       const size = new THREE.Vector3(...it.max).sub(new THREE.Vector3(...it.min)).max(new THREE.Vector3(6, 6, 6)).addScalar(14);
@@ -206,7 +252,7 @@ export class Viewer {
 
   private pointerDown(e: PointerEvent) {
     this.down = [e.clientX, e.clientY];
-    if (e.button !== 0 || this.measuring) return;
+    if (e.button !== 0 || this.measuring || this.opts.readOnly) return;
     const hit = this.pick(e);
     if (!hit || !this.selectedIds.has(hit.object.userData.id)) return;
     const mode = e.shiftKey ? 'y' : 'xz';
@@ -263,7 +309,8 @@ export class Viewer {
       }
     }
     if (e.target !== this.canvas) return;
-    if (Math.hypot(e.clientX - this.down[0], e.clientY - this.down[1]) > 4) return; // fue un arrastre de cámara
+    if (this.opts.readOnly && !e.isPrimary) return; // el segundo dedo de un pellizco no elige nada
+    if (Math.hypot(e.clientX - this.down[0], e.clientY - this.down[1]) > (this.opts.readOnly && e.pointerType === 'touch' ? 10 : 4)) return; // fue un arrastre de cámara
     const hit = this.pick(e);
     if (this.measuring) return this.measureClick(hit);
     if (hit) this.onPick(hit.object.userData.id);
@@ -420,13 +467,14 @@ export class Viewer {
     this.renderer.setSize(p.clientWidth, p.clientHeight, false);
     this.camera.aspect = p.clientWidth / Math.max(1, p.clientHeight);
     this.camera.updateProjectionMatrix();
+    this.invalidate();
   }
 
   /** Foto de un material (data URL); se carga una sola vez. */
   private photoTexture(url: string): THREE.Texture {
     let tex = this.textures.get(url);
     if (tex) return tex;
-    tex = new THREE.TextureLoader().load(url);
+    tex = new THREE.TextureLoader().load(url, () => this.invalidate());
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     this.textures.set(url, tex);
@@ -606,7 +654,8 @@ export class Viewer {
     this.buildGrid(project);
     this.buildRoom(project.room, state.showRoom, !!project.plan?.walls?.length);
     this.buildPlan(project, state.showPlan !== false, !!state.showRoof, state.showWalls !== false, state.showIds !== false);
-    this.buildFloors(project, state.showFloors !== false && state.showPlan !== false, state.catalog ?? []);
+    for (const n of state.notes ?? []) this.addLabel(new THREE.Vector3(...n.pos), n.text, false, 'tag note');
+    this.buildFloors(project, state.showFloors !== false && state.showPlan !== false, state.catalog ?? [], state.pendingWalls ?? {});
     if (state.showRoom && project.room) {
       const r = project.room;
       this.targets[0].push(0, r.width);
@@ -621,6 +670,8 @@ export class Viewer {
       this.view('persp');
       this.fitted = true;
     }
+    this.renderer.shadowMap.needsUpdate = true;
+    this.invalidate();
   }
 
   /**
@@ -629,11 +680,11 @@ export class Viewer {
    * dibujada en un canvas; una malla por material. Se reconstruye solo si cambian los datos y el grupo nuevo reemplaza al
    * anterior cuando todas las imágenes cargaron (sin parpadeo).
    */
-  private buildFloors(project: Project, show: boolean, catalog: TextureItem[]) {
+  private buildFloors(project: Project, show: boolean, catalog: TextureItem[], pending: Record<string, string[]>) {
     const plan = project.plan;
     const eff = effectiveFinishes(project, catalog);
     const any = Object.keys(eff.finishes).length > 0;
-    const key = show && plan && any ? JSON.stringify([eff, plan.walls, plan.openings, plan.panelH, plan.rooms?.map((r) => [r.id, r.cx, r.cz, r.x0, r.x1, r.z0, r.z1])]) : '';
+    const key = show && plan && any ? JSON.stringify([eff, pending, plan.walls, plan.openings, plan.panelH, plan.rooms?.map((r) => [r.id, r.cx, r.cz, r.x0, r.x1, r.z0, r.z1])]) : '';
     if (key === this.floorKey) return;
     this.floorKey = key;
     const token = ++this.floorToken;
@@ -642,11 +693,11 @@ export class Viewer {
     for (const [id, rf] of Object.entries(eff.finishes)) {
       if (!plan.rooms?.some((r) => r.id === id)) { console.warn(`Acabados de ${id}: no se encontró la habitación`); continue; }
       roomFloorGeometry(plan, id, rf, eff.catalog, floors);
-      roomWallGeometry(plan, id, rf, eff.catalog, walls);
+      roomWallGeometry(plan, id, rf, eff.catalog, walls, pending[id]);
     }
     const jobs = [...floors.values(), ...walls.values()];
     const files = [...new Set(jobs.map((j) => j.r.archivo).filter((f): f is string => !!f))];
-    Promise.all(files.map((f) => loadTextureImage(f))).then((imgs) => {
+    Promise.all(files.map((f) => (this.opts.loadImage ?? loadTextureImage)(f))).then((imgs) => {
       if (token !== this.floorToken) return; // llegó tarde: ya se reconstruyó
       const byFile = new Map(files.map((f, i) => [f, imgs[i]]));
       const group = new THREE.Group();
@@ -672,7 +723,8 @@ export class Viewer {
       add(floors, 'piso acabado', true);
       add(walls, 'muros acabados', false);
       this.disposeFloors();
-      this.floorGroup.add(...group.children);
+      for (const m of [...group.children]) this.floorGroup.add(m); // add() sin argumentos es un error de THREE: pasa cuando no hay acabados
+      this.invalidate();
     });
   }
 
@@ -744,24 +796,11 @@ export class Viewer {
     if (this.lastProject && this.lastState) this.update(this.lastProject, this.lastState);
   }
 
-  /** Muro de la planta que contiene un tramo: centro de su línea y espesor (caja de panel de mayor traslape); sin caja, la propia línea y 114 mm. */
-  private wallAt(plan: FloorPlan, hz: boolean, c: number, a0: number, a1: number): { c: number; T: number } {
-    let best = { c, T: 114 }, bo = 0;
-    for (const w of plan.walls ?? []) {
-      if ((w.x1 - w.x0 >= w.z1 - w.z0) !== hz) continue;
-      const c0 = hz ? w.z0 : w.x0, c1 = hz ? w.z1 : w.x1;
-      if (c < c0 - 400 || c > c1 + 400) continue;
-      const ov = Math.min(a1, hz ? w.x1 : w.z1) - Math.max(a0, hz ? w.x0 : w.z0);
-      if (ov > bo) { bo = ov; best = { c: (c0 + c1) / 2, T: c1 - c0 }; }
-    }
-    return best;
-  }
-
   /** Geometría de una abertura sobre su muro: orientación, largo, centro a lo largo del muro y centro/espesor reales del muro. */
   private openingFrame(plan: FloorPlan, o: PlanOpening) {
     const hz = Math.abs(o.z1 - o.z2) < 1, len = Math.hypot(o.x2 - o.x1, o.z2 - o.z1);
     const a0 = Math.min(hz ? o.x1 : o.z1, hz ? o.x2 : o.z2), a1 = Math.max(hz ? o.x1 : o.z1, hz ? o.x2 : o.z2);
-    const w = this.wallAt(plan, hz, hz ? o.z1 : o.x1, a0, a1);
+    const w = wallAt(plan, hz, hz ? o.z1 : o.x1, a0, a1);
     return { hz, len, mid: (a0 + a1) / 2, c: w.c, T: w.T };
   }
 
@@ -958,7 +997,7 @@ export class Viewer {
     m.multiply(new THREE.Matrix4().makeScale(s, s, s));
     // la hoja del dibujo se centra en el muro real (la línea leída puede quedar sobre una de sus caras)
     const hz = Math.abs(e.at!.y1 - e.at!.y2) < 1;
-    const wc = this.wallAt(plan, hz, hz ? e.at!.y1 : e.at!.x1, Math.min(hz ? e.at!.x1 : e.at!.y1, hz ? e.at!.x2 : e.at!.y2), Math.max(hz ? e.at!.x1 : e.at!.y1, hz ? e.at!.x2 : e.at!.y2));
+    const wc = wallAt(plan, hz, hz ? e.at!.y1 : e.at!.x1, Math.min(hz ? e.at!.x1 : e.at!.y1, hz ? e.at!.x2 : e.at!.y2), Math.max(hz ? e.at!.x1 : e.at!.y1, hz ? e.at!.x2 : e.at!.y2));
     m.setPosition(hz ? e.at!.x1 : wc.c, 0, hz ? wc.c : e.at!.y1);
     // el relleno cubre solo lo que la elevación dibuja: un paso abierto del muro queda sin relleno
     const spansU = e.lines.map((l) => [Math.min(l[0], l[2]), Math.max(l[0], l[2])]).sort((p, q) => p[0] - q[0]);
@@ -1065,6 +1104,7 @@ export class Viewer {
     this.camera.position.set(...position);
     this.controls.target.set(...target);
     this.controls.update();
+    this.invalidate();
   }
   /** Tamaño en píxeles del lienzo visible (proporción base de las exportaciones). */
   viewSize(): { w: number; h: number } {

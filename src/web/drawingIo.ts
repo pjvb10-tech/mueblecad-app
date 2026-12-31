@@ -1,65 +1,41 @@
-import { validateDrawing } from '../core/drawing';
-import { drawingToDxf, drawingsToDxfFiles, dxfToDrawing, type DxfUnits } from '../core/dxfDrawing';
+import { drawingToDxf, drawingsToDxfFiles } from '../core/dxfDrawing';
+import type { Export2D } from '../core/formats/engine';
 import { drawingToPdf, parseScale, pdfLayout, PAPER_MM, type PdfOptions } from '../core/pdfDrawing';
 import type { Drawing } from '../core/types';
-import { infoDialog, formDialog } from './drawingDialogs';
+import { formDialog } from './drawingDialogs';
+import { withFormats } from './formatsClient';
 import { download } from './exporters';
 import type { DrawingsUi } from './drawingUi';
 
 /**
- * Importar y exportar el dibujo 2D desde la interfaz: DXF (R2000, ida y vuelta) y PDF vectorial con cajetín.
+ * Exportar el dibujo 2D desde la interfaz: DXF, DWG, HPGL/PLT y PDF vectorial con cajetín. Importar pasa por «Importar…» (importDialog.ts).
  * Se conecta con `drawings.setIoHandlers`; las funciones puras están en src/core/dxfDrawing.ts y pdfDrawing.ts.
  */
 
 const safeName = (s: string): string => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_').slice(0, 80) || 'dibujo';
-const yesNo: [string, string][] = [['no', 'No'], ['si', 'Sí']];
 
-/** Los DXF R2000 suelen venir en ANSI: se prueba UTF-8 y, si hay caracteres de reemplazo, Windows-1252. */
-export async function readDxfText(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const utf8 = new TextDecoder('utf-8').decode(bytes);
-  return utf8.includes('�') ? new TextDecoder('windows-1252').decode(bytes) : utf8;
-}
-
-export function setupDrawingIo(drawings: DrawingsUi, ctx: { toast(text: string, ms?: number): void }): void {
-  async function importDxf(file: File): Promise<void> {
-    if (!/\.dxf$/i.test(file.name)) {
-      if (/\.dwg$/i.test(file.name)) throw new Error('Los DWG no se leen directamente: ábrelo en AutoCAD / LibreCAD / DWG TrueView y guárdalo como DXF (R2000 o posterior).');
-      throw new Error('Elige un archivo .dxf.');
-    }
-    const text = await readDxfText(file);
-    const v = await formDialog('Importar DXF', [
-      { key: 'name', label: 'Nombre del dibujo', type: 'text', value: file.name.replace(/\.dxf$/i, ''), wide: true },
-      { key: 'units', label: 'Unidades del archivo', type: 'select', value: 'auto', wide: true, options: [['auto', 'Automático (según el archivo; sin dato, mm)'], ['mm', 'Milímetros'], ['cm', 'Centímetros'], ['m', 'Metros'], ['in', 'Pulgadas'], ['ft', 'Pies']] },
-      { key: 'noDims', label: 'Sin cotas', type: 'select', value: 'no', options: yesNo },
-      { key: 'noFrozen', label: 'Sin capas congeladas', type: 'select', value: 'no', options: yesNo },
-      { key: 'blocks', label: 'Bloques (INSERT)', type: 'select', value: 'edit', wide: true, options: [['edit', 'Conservarlos como bloques editables'], ['explode', 'Explotarlos en entidades sueltas']] },
-    ], { ok: 'Importar', note: 'Crea un dibujo nuevo con el contenido del DXF (modelo, no espacio papel). Los sombreados (HATCH) y los bloques se conservan; las curvas complejas se aproximan por polilíneas.' });
-    if (!v) return;
-    const r = dxfToDrawing(text, { name: v.name.trim() || 'Importado', units: v.units as DxfUnits, dropDimensions: v.noDims === 'si', dropFrozen: v.noFrozen === 'si', explodeBlocks: v.blocks === 'explode' });
-    const bad = validateDrawing(r.drawing);
-    if (bad) throw new Error(`El DXF produjo un dibujo no válido: ${bad}`);
-    await drawings.addDrawing(r.drawing);
-    const omitted = Object.entries(r.stats.omitted).map(([k, n]) => `${k} ×${n}`).join(', ');
-    await infoDialog('DXF importado', [
-      `${r.stats.entities} entidades en el dibujo «${r.drawing.name}». Unidades: ${r.units.source} (×${r.units.factor} a mm).`,
-      ...(omitted ? [`No importado: ${omitted}.`] : []),
-      ...r.warnings,
-    ], r.warnings.length ? 'warn' : 'normal');
-  }
+export function setupDrawingIo(drawings: DrawingsUi, ctx: { toast(text: string, ms?: number): void; importFile(file: File): Promise<void> }): void {
+  const importDxf = (file: File): Promise<void> => ctx.importFile(file);
 
   async function exportDxf(d: Drawing): Promise<void> {
     const all = drawings.drawings();
-    let scope = 'one';
-    if (all.length > 1) {
-      const v = await formDialog('Exportar DXF R2000', [{ key: 'scope', label: 'Qué exportar', type: 'select', value: 'one', wide: true, options: [['one', `Dibujo activo: ${d.name}`], ['all', `Todos (${all.length}) en un solo DXF, con prefijo de capa`], ['files', `Todos: un archivo por dibujo (${all.length} descargas)`]] }], { ok: 'Exportar' });
-      if (!v) return;
-      scope = v.scope;
+    const v = await formDialog('Exportar plano', [
+      { key: 'format', label: 'Formato', type: 'select', value: 'dxf', wide: true, options: [['dxf', 'DXF (lo lee casi cualquier programa y tienda)'], ['dwg-2013', 'DWG 2013 (AutoCAD 2013 o posterior)'], ['dwg-2010', 'DWG 2010'], ['dwg-2004', 'DWG 2004'], ['dwg-2000', 'DWG 2000 (programas antiguos)'], ['dwg-2018', 'DWG 2018'], ['plt', 'HPGL .plt (plotter o cortadora, escala 1:1)']] },
+      ...(all.length > 1 ? [{ key: 'scope', label: 'Qué exportar', type: 'select' as const, value: 'one', wide: true, options: [['one', `Dibujo activo: ${d.name}`], ['all', `Todos (${all.length}) en un solo archivo, con prefijo de capa`], ['files', `Todos: un archivo por dibujo (${all.length} descargas)`]] as [string, string][] }] : []),
+    ], { ok: 'Exportar', note: 'Unidades: milímetros. Las cotas salen como líneas y texto.', check: (x) => (x.format === 'plt' && x.scope === 'all' ? 'El HPGL lleva un solo dibujo: elige el activo o un archivo por dibujo.' : null) });
+    if (!v) return;
+    const scope = v.scope ?? 'one';
+    if (v.format === 'dxf') {
+      if (scope === 'one') download(`${safeName(d.name)}.dxf`, drawingToDxf(d), 'application/dxf');
+      else if (scope === 'all') download('dibujos.dxf', drawingToDxf(all), 'application/dxf');
+      else for (const f of drawingsToDxfFiles(all)) download(f.name, f.text, 'application/dxf');
+    } else {
+      const [format, version] = v.format.split('-') as [Export2D, string | undefined];
+      const jobs: [Drawing | Drawing[], string][] = scope === 'one' ? [[d, safeName(d.name)]] : scope === 'all' ? [[all, 'dibujos']] : all.map((x) => [x, safeName(x.name)]);
+      const files = await withFormats('Exportando el plano…', async (s) => { const out = []; for (const [x, base] of jobs) out.push(await s.exportDrawing(x, format, base, version)); return out; });
+      for (const f of files) download(f.name, f.data as BlobPart, 'application/octet-stream');
     }
-    if (scope === 'one') download(`${safeName(d.name)}.dxf`, drawingToDxf(d), 'application/dxf');
-    else if (scope === 'all') download('dibujos.dxf', drawingToDxf(all), 'application/dxf');
-    else for (const f of drawingsToDxfFiles(all)) download(f.name, f.text, 'application/dxf');
-    ctx.toast('DXF exportado (R2000, unidades mm).', 4000);
+    ctx.toast('Plano exportado (unidades mm).', 4000);
   }
 
   function optionsOf(d: Drawing, v: Record<string, string>): PdfOptions {

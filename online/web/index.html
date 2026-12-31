@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="referrer" content="no-referrer" />
+  <link rel="icon" href="data:," />
+  <title>MuebleCAD en línea</title>
+  <link rel="stylesheet" href="./comun.css" />
+  <link rel="stylesheet" href="./panel.css" />
+</head>
+<body>
+  <main id="entrada" hidden>
+    <div class="logo">Mueble<span>CAD</span></div>
+    <form id="entrar">
+      <label for="clave">Clave de acceso</label>
+      <input id="clave" type="password" autocomplete="current-password" required />
+      <p id="errorEntrar" class="error" role="alert"></p>
+      <button class="primario">Entrar</button>
+    </form>
+  </main>
+  <main id="panel" hidden>
+    <header><div class="logo">Mueble<span>CAD</span></div><button id="salir">Salir</button></header>
+    <section class="resumen">
+      <div><h1 id="cuenta"></h1><p id="espacio" class="tenue"></p></div>
+      <button id="subir" class="primario">Subir proyecto</button>
+    </section>
+    <p id="mensaje" role="status" hidden></p>
+    <div id="lista"></div>
+  </main>
+  <input id="fProyecto" type="file" accept=".mcad,.json,application/json" hidden />
+  <input id="fTexturas" type="file" accept=".json,.png,.jpg,.jpeg,.webp" multiple hidden />
+  <dialog id="dialogo"></dialog>
+  <script type="module" src="./panel.ts"></script>
+</body>
+</html>

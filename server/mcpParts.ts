@@ -10,15 +10,15 @@ import { describeSolid, formOf, FORM_FIELDS, FORMS, isRotated, isSolid, localAxe
 // ---------------------------------------------------------------- esquemas
 
 const vec3 = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);
-const edges = z.object({ largo: z.union([z.literal(0), z.literal(1), z.literal(2)]), ancho: z.union([z.literal(0), z.literal(1), z.literal(2)]) });
+const edges = z.object({ largo: z.literal([0, 1, 2]), ancho: z.literal([0, 1, 2]) });
 const shape = z.object({
   radius: z.number().min(0).optional().describe('Radio de esquinas redondeadas (mm)'),
-  notch: z.object({ w: z.number(), h: z.number(), corner: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]) }).optional()
+  notch: z.object({ w: z.number(), h: z.number(), corner: z.literal([0, 1, 2, 3]) }).optional()
     .describe('Muesca rectangular para cortes en L. Medidas en el plano de la pieza: w a lo largo, h a lo ancho. Esquinas: 0=origen, 1=fin del largo, 2=opuesta, 3=fin del ancho'),
   holes: z.array(z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() })).optional().describe('Huecos rectangulares interiores'),
-  edgeRound: z.object({ edge: z.union([z.literal(0), z.literal(2)]), radius: z.number().positive() }).optional().describe('Canto redondeado (media caña): edge 0 = v mínimo, 2 = v máximo; radius ≤ mitad del espesor. Mejor usar set_edge_round.'),
+  edgeRound: z.object({ edge: z.literal([0, 2]), radius: z.number().positive() }).optional().describe('Canto redondeado (media caña): edge 0 = v mínimo, 2 = v máximo; radius ≤ mitad del espesor. Mejor usar set_edge_round.'),
 });
-const rebates = z.array(z.object({ edge: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]), width: z.number(), depth: z.number() })).describe('Rebajes en cantos de la pieza: edge 0 = v mínimo, 1 = u máximo, 2 = v máximo, 3 = u mínimo (u = lado largo, v = lado ancho)');
+const rebates = z.array(z.object({ edge: z.literal([0, 1, 2, 3]), width: z.number(), depth: z.number() })).describe('Rebajes en cantos de la pieza: edge 0 = v mínimo, 1 = u máximo, 2 = v máximo, 3 = u mínimo (u = lado largo, v = lado ancho)');
 
 const pt = z.tuple([z.number().finite(), z.number().finite()]);
 

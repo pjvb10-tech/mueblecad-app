@@ -2,12 +2,10 @@
 
 Diseño 3D de muebles en madera con lista de cortes, optimización de planchas, tapacanto, presupuesto y agente de IA (MCP).
 
-Repositorio: https://github.com/pjvb10-tech/mueblecad-app · Licencia MIT · Este proyecto no acepta contribuciones externas (ver [CONTRIBUTING.md](CONTRIBUTING.md)); las bifurcaciones están permitidas por la licencia.
-
 ## Uso
 
-- **App de escritorio:** `npm.cmd run dist` genera en `release/` el instalador `MuebleCAD-Setup.exe`. Guarda los datos en `Documentos\MuebleCAD\` y trae el servidor MCP incluido (no hace falta Node ni el código).
-- **Modo desarrollo:** `iniciar.bat` o `npm.cmd run dev` y abrir http://localhost:5173 (datos en `data/`).
+- **App de escritorio:** `npm.cmd run dist` genera en `release/` el instalador `MuebleCAD-Setup.exe`. Guarda los datos en `Documentos\MuebleCAD\` y trae el servidor MCP incluido (no hace falta Node ni el código). En la primera ejecución (carpeta de datos sin proyectos) trae el portón de ejemplo (`docs/ejemplos/porton.json`) ya abierto y en la biblioteca; si ya tienes proyectos, no toca nada.
+- **Modo desarrollo:** `iniciar.bat` o `npm.cmd run dev` y abrir http://localhost:5173 (datos en `data/`; también siembra el portón de ejemplo si `data/` está vacía).
 - `npm.cmd test` corre las pruebas del núcleo.
 - `npm run typecheck` revisa los tipos (`tsc --noEmit`).
 
@@ -15,7 +13,7 @@ Medidas en mm. X ancho, Y alto, Z fondo; el frente de los muebles mira a +Z.
 
 ## Instalación desde cero
 
-Requisitos: [Node.js](https://nodejs.org) 20 o superior (incluye npm) y Git.
+Requisitos: [Node.js](https://nodejs.org) 22.12 o superior (incluye npm) y Git.
 
 ```bash
 git clone <URL de tu fork o del repositorio> mueblecad
@@ -58,9 +56,9 @@ La misma variable se usa al registrar el servidor MCP (ver más abajo).
 
 ## Mac con chip Apple (M1, M2, M3, M4)
 
-Un programa de Mac solo se puede compilar en un Mac; no desde Windows.
+Un programa de Mac solo se puede compilar en un Mac; no desde Windows. Requiere macOS 13 o posterior.
 
-**En un Mac** (necesita [Node.js](https://nodejs.org) 20 o superior):
+**En un Mac** (necesita [Node.js](https://nodejs.org) 22.12 o superior):
 ```
 npm install
 npx vite build && node build/build-mcp.cjs && npx electron-builder --mac --arm64 --publish never   # crea release/MuebleCAD-<versión>-mac-arm64.dmg (y .zip)
@@ -81,9 +79,9 @@ Para Mac con Intel, cambia `--arm64` por `--x64` en el comando de compilación.
 | Medidas | Cotas de ancho/alto/fondo sobre el mueble seleccionado, herramienta **Medir** entre dos puntos, **Planos** 2D acotados (frente, planta, lado) |
 | Muebles | Plantillas (base, alto, cajonera, **esquinero en L**, closet, librero), cajones con correderas, **número de puertas a elegir**, fondo (entre laterales o **embutido en rebaje**), **plantillas propias**. Los muebles generados se pueden **regenerar con otras medidas** desde el panel |
 | Piezas | Tapacanto por canto, esquinas redondeadas, cortes en L (muesca), huecos, **rebajes** (ranuras de 3×8 mm para el fondo) |
-| Cortes | Distribución en planchas con **cortes de guillotina numerados**, kerf y veta; exporta **CSV**, **DXF** y **G-code para CNC** (fresa, avances y pasadas configurables); **etiquetas** por pieza; **PDF directo** desde la app |
+| Cortes | Distribución en planchas con **cortes de guillotina numerados**, kerf y veta; refilado, descuento de tapacanto, varias medidas de plancha, retazos y **perfiles por taller** ([docs/cortes.md](docs/cortes.md)); exporta **CSV**, **DXF** y **G-code para CNC** (fresa, avances y pasadas configurables); **etiquetas** por pieza; **PDF directo** desde la app |
 | Presupuesto | Planchas, tapacanto (m) y herrajes (bisagras, manijas, soportes, correderas calculados del diseño) con precios editables |
-| Plano CAD | Importa un **DXF o DWG de AutoCAD** (el DWG se convierte con LibreDWG, que no viene incluido: copia `dwg2dxf.exe` en `herramientas`): elige unidades y capas, calibra con una medida real, gira para elegir el muro del fondo y **marca el espacio con el mouse**; el programa se ajusta a las caras interiores de los muros y mide su espesor. Muestra textos y cotas, con zoom y desplazamiento. Lee los **paneles de muro** perimetrales (MP) e interiores (MI) como cajas con su espesor y arma **elevaciones de muro** en el 3D, que también se ven en la ventana **Elevaciones**. Si el dibujo trae elevaciones de paneles (rectángulos con una X y etiquetas B##), lee **puertas y ventanas**, las abre en los muros del espacio, toma la altura de los paneles y guarda el plano de techo como capa. La capa **Techo (ensamble)** del 3D dibuja un **panel sólido de 210 mm de espesor por cada recuadro** del plano de techo (cara inferior a la altura del cielo, semitransparente, sin sombra), con su etiqueta H##/T##; las celdas se calculan al cargar (`src/core/roof.ts`) y no entran en cortes ni presupuesto. Los **identificadores** (H# habitaciones con nombre editable, P# muros perimetrales, I# interiores, D# puertas y V# ventanas) se listan en la ventana **Identificadores**. Puedes **agregar puertas o ventanas a mano** sobre un muro por su clave (el plano no trae las del perímetro). Avisa cuando un mueble bloquea una puerta o tapa una ventana. Con `?debug` en la dirección se expone `window.__viewer` (solo con ese parámetro) |
+| Plano CAD | Importa un **DXF o DWG de AutoCAD** (el DWG se lee directamente): elige unidades y capas, calibra con una medida real, gira para elegir el muro del fondo y **marca el espacio con el mouse**; el programa se ajusta a las caras interiores de los muros y mide su espesor. Muestra textos y cotas, con zoom y desplazamiento. Lee los **paneles de muro** perimetrales (MP) e interiores (MI) como cajas con su espesor y arma **elevaciones de muro** en el 3D, que también se ven en la ventana **Elevaciones**. Si el dibujo trae elevaciones de paneles (rectángulos con una X y etiquetas B##), lee **puertas y ventanas**, las abre en los muros del espacio, toma la altura de los paneles y guarda el plano de techo como capa. La capa **Techo (ensamble)** del 3D dibuja un **panel sólido de 210 mm de espesor por cada recuadro** del plano de techo (cara inferior a la altura del cielo, semitransparente, sin sombra), con su etiqueta H##/T##; las celdas se calculan al cargar (`src/core/roof.ts`) y no entran en cortes ni presupuesto. Los **identificadores** (H# habitaciones con nombre editable, P# muros perimetrales, I# interiores, D# puertas y V# ventanas) se listan en la ventana **Identificadores**. Puedes **agregar puertas o ventanas a mano** sobre un muro por su clave (el plano no trae las del perímetro). Avisa cuando un mueble bloquea una puerta o tapa una ventana. Con `?debug` en la dirección se expone `window.__viewer` (solo con ese parámetro) |
 | Espacio | Piso, muros y ventana (se pueden **importar de un .json**); los muebles se pegan a los muros; botones para **pegar al fondo, a un lado, centrar o llenar el ancho** |
 | Materiales | Editor de materiales: espesor, medidas de plancha, color, veta, precio, «comprado» y **foto de textura** |
 | Vista | Capas automáticas y **capas propias**, texturas (veta o foto) y sombras, vistas rápidas, captura PNG en alta resolución |
@@ -107,16 +105,28 @@ Junto al 3D hay un **lienzo de dibujo 2D libre** (botones **3D / 2D** de la barr
 - **Dibujar con el ratón**: Línea, Polilínea (con arcos), Rectángulo, Círculo (centro-radio/diámetro, 2 y 3 puntos), Arco, Texto y Cota. **Editar**: Mover, Copiar, Rotar, Escalar, Simetría, Desfase, Recortar (TR), Extender (EX) y Borrar, con selección por clic, ventana (izquierda a derecha) o cruce (derecha a izquierda). Todo es un solo paso de deshacer.
 - **Recortar y extender**: TR y EX recortan o alargan líneas, arcos, círculos y polilíneas contra los bordes que designes (o todos); Mayús invierte la acción. Los bloques insertados no se recortan ni sirven de borde (explótalos), y los sombreados asociativos siguen al contorno modificado. MCP: `trim_entity`, `extend_entity`.
 - **Sombreados** (herramienta «Sombreado», H): clic dentro de una región cerrada (detecta islas) o elige el contorno; patrones sólido, líneas, cuadrícula, puntos, ANSI31, ladrillo, concreto y madera, con ángulo, separación y color; exporta como HATCH nativo de DXF cuando el patrón existe en AutoCAD. MCP: `draw_hatch`.
+- **Exportar cortes para tienda o taller** (pestaña Cortes): plantillas configurables en CSV, Excel, ODS, PDF y otros, rellenar el Excel de la propia tienda e importar listas de corte. Detalles en [docs/exportar-cortes.md](docs/exportar-cortes.md).
 - **Bloques editables** («Crear bloque», «Insertar», «Explotar» y la pestaña «Bloques»): editar un bloque actualiza todas sus instancias; se exportan e importan como BLOCK/INSERT de DXF. MCP: `block_create`, `block_list`, `block_get`, `block_update`, `block_remove`, `insert_block`, `explode_insert`. Detalles en [docs/dibujo-2d.md](docs/dibujo-2d.md).
 - **Imán** (botones bajo el lienzo): extremo, medio, centro, cuadrante, intersección, perpendicular, tangente, cercano, rejilla, **Orto (F8)** y polar.
 - **Línea de comandos** (abajo): escribe el comando y Enter (`L`, `PL`, `REC`, `C`, `A`, `T`, `DIM`, `M`, `CO`, `RO`, `SC`, `MI`, `O`, `E`, `TR`, `EX`, `H`, `B`, `I`, `X`) o coordenadas: `x,y`, `@dx,dy`, `@distancia<ángulo`, o solo una distancia en la dirección del cursor. Una letra suelta es una opción de la herramienta (`C` cerrar, `A` arco, `U` deshacer último punto…); Enter vacío confirma o repite el último comando; Esc termina.
 - **Capas, tabla de entidades** editable y **resaltado en vivo** de lo que dibuja un agente por MCP (herramientas `drawing_*`).
-- **Importar DXF** (diálogo con unidades, «sin cotas», «sin capas congeladas»; muestra avisos y estadísticas) y **Exportar DXF R2000** (dibujo activo, todos en uno o un archivo por dibujo). Las cotas se exportan como líneas y texto.
+- **Importar plano** (DXF, DWG, SVG, PDF vectorial, HPGL/PLT) y **Exportar DXF / DWG** (DXF R2000, DWG 2000 a 2018 o HPGL; dibujo activo, todos en uno o un archivo por dibujo). Las cotas se exportan como líneas y texto. Ver [Formatos](#formatos).
 - **Exportar PDF** vectorial (A4 a A0, horizontal o vertical, escala `fit` o 1:50…, cajetín con título, autor y fecha), con sombreados y bloques. Para PNG, JPG, SVG o láminas con varias vistas usa [Exportar vista](#exportar-vistas).
-- **Importar 3D** (botón de la barra superior): OBJ, STL y glTF/GLB como piezas de forma `mesh` (pide unidad, eje arriba, escala y si separar objetos).
-- Por MCP: `import_dxf` (lee de `importar/` en la carpeta de datos), `export_dxf`, `export_pdf` (escriben en `export/`), `import_mesh` y todas las `drawing_*`; ver [docs/mcp.md](docs/mcp.md) y [docs/dibujo-2d.md](docs/dibujo-2d.md).
+- **Importar…** (botón de la barra superior, o arrastrar el archivo a la ventana): cualquier plano o modelo 3D admitido; ver [Formatos](#formatos).
+- Por MCP: `import_dxf` (lee de `importar/` en la carpeta de datos), `export_dxf`, `export_pdf` (escriben en `export/`), `import_file` (cualquier formato), `export_drawing` (DWG, PLT), `import_mesh` y todas las `drawing_*`; ver [docs/mcp.md](docs/mcp.md) y [docs/dibujo-2d.md](docs/dibujo-2d.md).
 
-**Límites**: no se lee **DWG** (guárdalo como DXF desde AutoCAD, LibreCAD o DWG TrueView) ni **SketchUp `.skp`** directamente (en SketchUp: Archivo > Exportar > Modelo 3D > OBJ, STL o glTF; COLLADA `.dae` no está soportado). No hay importar PDF; los splines y elipses del DXF se aproximan con polilíneas; las mallas importadas no entran en el despiece ni el presupuesto.
+**Límites**: los splines y elipses se aproximan con polilíneas; las mallas importadas no entran en el despiece ni el presupuesto hasta convertir sus tableros en piezas.
+
+## Formatos
+
+**Importar…** reconoce el archivo por su contenido y pregunta solo lo que el archivo no dice (unidad, eje vertical, escala). **Exportar 3D** saca el proyecto o un mueble para otros programas. Todo funciona sin internet. Tabla completa, con lo que se conserva y lo que no, en [docs/formatos.md](docs/formatos.md).
+
+| | Importa | Exporta |
+|---|---|---|
+| Planos 2D | DWG (R14 a 2018), DXF (ASCII y binario, R12 a 2018), SVG, PDF vectorial, HPGL/PLT | DXF, DWG (2000 a 2018), HPGL/PLT, PDF |
+| Modelos 3D | STEP, IGES, BREP, FreeCAD, SketchUp (.skp), IFC, COLLADA, KMZ, 3MF, OBJ, STL, glTF/GLB, FBX, 3DS, PLY, VRML, AMF | STEP (sólidos exactos), COLLADA, OBJ, GLB, 3MF, STL |
+
+Al importar un modelo 3D se buscan **tableros** (cajas rectas) y se ofrece pasarlos a piezas reales, con vista previa y material según su espesor, para que entren en cortes y planchas. SolidWorks, Inventor, Fusion, Rhino y Revit usan formatos cerrados: la ventana «Importar…» explica qué exportar desde cada uno (casi siempre STEP).
 
 ## Exportar vistas
 
@@ -134,9 +144,9 @@ El agente (MCP) puede pedirlo con `save_view` y `request_view_export` (ver docs/
 
 MuebleCAD trae un servidor MCP para que un agente de IA (Claude Code u otro cliente MCP) cree muebles, saque cortes y presupuesto, pruebe acabados de piso y muros y estime cuántas losas comprar. Detalle completo, herramientas y ejemplos en **[docs/mcp.md](docs/mcp.md)**.
 
-**Con la app instalada (sin Node ni repositorio):** abre MuebleCAD, pulsa **Conectar Claude** y copia el comando `claude mcp add ...` que muestra, ya con las rutas reales de tu instalación y de tu carpeta de datos (`Documentos/MuebleCAD`). El propio programa hace de Node (`MuebleCAD.exe` con `ELECTRON_RUN_AS_NODE=1` ejecuta `mcp/mcp.cjs`, que la app copia a tu carpeta de datos). Se genera con el instalador `MuebleCAD-Setup.exe` (`npm run dist`).
+**Con la app instalada (sin Node ni repositorio):** abre MuebleCAD, pulsa **Conectar agente**, elige tu cliente (Claude Code, Claude Desktop, Antigravity (Gemini), Gemini CLI, Codex / ChatGPT de escritorio, VS Code u otro) y copia la configuración que muestra, ya con las rutas reales de tu instalación y de tu carpeta de datos (`Documentos/MuebleCAD`). El propio programa hace de Node (`MuebleCAD.exe` con `ELECTRON_RUN_AS_NODE=1` ejecuta `mcp/mcp.cjs`, que la app copia a tu carpeta de datos). Se genera con el instalador `MuebleCAD-Setup.exe` (`npm run dist`).
 
-**Desde el código** (Node.js 20+, repositorio clonado y `npm install`; `MUEBLECAD_DATA` = carpeta con `project.json` y `texturas/`; sin ella usa `data/` del repositorio):
+**Desde el código** (Node.js 22.12+, repositorio clonado y `npm install`; `MUEBLECAD_DATA` = carpeta con `project.json` y `texturas/`; sin ella usa `data/` del repositorio):
 
 ```bash
 # Mac / Linux
@@ -148,6 +158,8 @@ claude mcp add mueblecad -e MUEBLECAD_DATA="$HOME/Documents/MuebleCAD" -- npx ts
 claude mcp add mueblecad -e MUEBLECAD_DATA=C:\Users\TU_USUARIO\Documents\MuebleCAD -- cmd.exe /d /c npx tsx C:\ruta\al\repositorio\server\mcp.ts
 ```
 
+**Por dirección local (HTTP):** en ese mismo diálogo se puede activar `http://127.0.0.1:28417/mcp` (apagado por omisión, solo este equipo, con token). En desarrollo: `MUEBLECAD_MCP_HTTP=1 npm run dev`, o `npm run mcp:http` sin la app. Ver [docs/mcp.md](docs/mcp.md#conexión-local-por-http).
+
 `-s user` carga una copia del servidor en **cada** sesión de Claude Code; con poca RAM usa el alcance por omisión (local) o `-s project`. Abre una sesión nueva después de registrarlo.
 
 **Herramientas:** proyecto (`get_project`, `list_backups`, `restore_backup`), muebles y piezas (`add_cabinet` con barras de colgar, entrepaños a altura fija y frente espejado, `resize_furniture`, `add_part`/`update_part` con giros y formas sólidas —tubo, cilindro, prisma, revolución—, `batch_parts`, `set_edge_round`…; ver docs/formas.md), cortes y presupuesto (`optimize_cuts`, `get_cutlist`, `get_budget`, `calc_hardware`…), habitaciones y plano (`list_rooms`, `describe_room`, `list_openings`, `set_room_name`), acabados y texturas (`list_textures`, `add_texture`, `set_finish`, `get_finishes`, `clear_finish`, `estimate_tiles`…) y exportación (`export_files`).
@@ -155,6 +167,10 @@ claude mcp add mueblecad -e MUEBLECAD_DATA=C:\Users\TU_USUARIO\Documents\MuebleC
 **Ejemplos:** «agrega un closet de 3 m con barra de colgar en H9» · «prueba la textura X en el piso y los muros de H5 hasta 1,2 m y estima cuántas losas compro» · «exporta los cortes».
 
 **Seguridad:** antes de cada escritura se guarda una copia en `respaldos/` (últimas 10) y el archivo se escribe de forma atómica; nada se descarga de internet ni se ejecuta. **Limitaciones:** el MCP no abre la vista 3D (`get_screenshot` usa la última captura de la app); el techo es solo visual; las claves H#/I#/D#/V# dependen del plano importado. **Ver trabajar al agente en vivo:** con la app abierta, los cambios del agente aparecen solos en menos de un segundo (eventos SSE): las piezas nuevas se resaltan en verde, las modificadas en naranja y las borradas en rojo unos segundos, y un indicador "Agente trabajando…" muestra la última herramienta usada con un registro de actividad (clic para desplegarlo). Se pueden deshacer con Ctrl+Z; si editas a mano a la vez, la app detecta el choque por `rev`, carga la versión del agente y reaplica tu cambio.
+
+## Versión en línea
+
+Para compartir un proyecto con un enlace de solo lectura que se abre en el celular (probado en local, sin publicar): ver [docs/online.md](docs/online.md).
 
 ## Estructura
 
@@ -193,6 +209,6 @@ Ver [CONTRIBUTING.md](CONTRIBUTING.md). Antes de enviar cambios ejecuta `npm run
 
 ## Licencia
 
-[MIT](LICENSE) © 2026 Contribuidores de MuebleCAD.
+[GPL-3.0-or-later](LICENSE) © 2026 Contribuidores de MuebleCAD. Las versiones anteriores a la lectura de DWG con LibreDWG se publicaron con licencia MIT ([texto](docs/licencias/MIT-MuebleCAD-versiones-anteriores.txt)). Componentes de terceros: [docs/licencias-terceros.md](docs/licencias-terceros.md).
 
 `package.json` lleva `"private": true` solo para evitar publicar el paquete en npm por accidente; el proyecto se usa clonando el repositorio, no instalándolo desde npm.

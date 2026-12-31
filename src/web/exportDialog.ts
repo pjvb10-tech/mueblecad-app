@@ -56,7 +56,7 @@ export function setupExport(ctx: ExportCtx): { open(): void } {
   const txt = (key: string, label: string, type = 'text', attrs = ''): string => `<label ${attrs}>${label}<input data-k="${key}" type="${type}" ${type === 'number' ? 'step="any" min="0"' : ''} /></label>`;
   const chk = (key: string, label: string, attrs = ''): string => `<label class="check" ${attrs}><input data-k="${key}" type="checkbox" /> ${label}</label>`;
   const paperOpts: [string, string][] = Object.keys(PAPER_MM).map((k) => [k, `${k} (${PAPER_MM[k][0]}×${PAPER_MM[k][1]} mm)`]);
-  dlg.innerHTML = `<form method="dialog" onsubmit="return false"><h3>Exportar vista</h3>
+  dlg.innerHTML = `<form method="dialog"><h3>Exportar vista</h3>
     <div class="form">
       ${sel('source', 'Qué exportar', (Object.keys(SRC_LABEL) as Source[]).map((k) => [k, SRC_LABEL[k]]), 'class="wide"')}
       ${sel('format', 'Formato', [['png', 'PNG']])}
@@ -150,6 +150,7 @@ export function setupExport(ctx: ExportCtx): { open(): void } {
       msg(`Guardado en ${j.file} (${Math.round(j.bytes / 1024)} KB). ${r.info}`);
     } catch (e) { msg((e as Error).message, true); }
   };
+  dlg.querySelector('form')!.addEventListener('submit', (e) => e.preventDefault()); // Intro en un campo no cierra el diálogo
   $('#exClose').onclick = () => dlg.close();
   dlg.addEventListener('change', refresh);
   dlg.addEventListener('input', (e) => { if ((e.target as HTMLElement).dataset?.k === 'cw' || (e.target as HTMLElement).dataset?.k === 'ch') readForm(); });
@@ -183,7 +184,7 @@ export function setupExport(ctx: ExportCtx): { open(): void } {
     ctx.drawings.setMode('2d');
     const s = document.querySelector<HTMLSelectElement>('#d2Sel');
     if (s && s.value !== d.id) { s.value = d.id; s.dispatchEvent(new Event('change')); }
-    requestAnimationFrame(() => ctx.drawings.view.setFrame(v.view));
+    ctx.drawings.view.setFrame(v.view);
   }
   function paintViews(): void {
     const list = ctx.project().views ?? [];

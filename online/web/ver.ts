@@ -1,0 +1,303 @@
+import type { Publico } from '../publico';
+import { nombreAcabado } from '../publico';
+import { Viewer } from '../../src/web/viewer';
+import { isRotated, partBounds } from '../../src/core/solids';
+import type { Vec3 } from '../../src/core/types';
+import { comoProyecto, leerCasa, m2, materialesDe, medidas, medidasMueble, mm, murosPorDefinir, nombreHab, notasUbicadas, tipoVano, vanosDeHabitacion, type Casa, type Mueble, type NotaUbicada } from './datos';
+import { Lienzo } from './lienzo';
+import { alzado, murosConAlzado, plantaGeneral, plantaHabitacion, vistasMueble, type Plano } from './planos';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+/** Crea un elemento con texto: todo lo que viene del proyecto se escribe como texto, nunca como HTML. */
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, clase = '', ...hijos: (Node | string)[]): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (clase) e.className = clase;
+  e.append(...hijos);
+  return e;
+}
+
+// --- carga ------------------------------------------------------------------------------------------
+
+/** El secreto va detrás de «#»: el navegador no lo envía en la dirección, así que no queda en registros. Viaja solo en una cabecera. */
+const token = () => decodeURIComponent(location.hash.slice(1));
+const pedir = (ruta: string) => fetch(ruta, { headers: { 'x-enlace': token() }, credentials: 'omit', cache: 'no-cache' });
+
+let clave = '';
+async function abrir() {
+  clave = token();
+  $('espera').hidden = false; $('app').hidden = true; $('reintentar').hidden = true;
+  $('esperaTexto').textContent = 'Cargando el proyecto…';
+  try {
+    const r = /^[\w-]{43}$/.test(clave) ? await pedir('/api/ver') : null;
+    if (!r || r.status === 404) { $('esperaTexto').textContent = 'Este enlace no está disponible. Pide uno nuevo a quien te lo envió.'; return; }
+    if (!r.ok) throw new Error();
+    iniciar(await r.json() as Publico);
+  } catch {
+    $('esperaTexto').textContent = 'No se pudo cargar el proyecto. Revisa tu conexión e inténtalo de nuevo.';
+    $('reintentar').hidden = false;
+  }
+}
+$('reintentar').onclick = () => void abrir();
+window.addEventListener('hashchange', () => { if (token() !== clave) location.reload(); });
+
+const imagen = async (huella: string): Promise<HTMLImageElement | null> => {
+  try {
+    const r = await pedir(`/api/ver/texturas/${encodeURIComponent(huella)}`);
+    if (!r.ok) return null;
+    const img = new Image(), url = URL.createObjectURL(await r.blob());
+    img.src = url;
+    await img.decode();
+    URL.revokeObjectURL(url);
+    return img;
+  } catch { return null; }
+};
+
+// --- aplicación ---------------------------------------------------------------------------------------
+
+type Pestana = 'd3' | 'planos' | 'muebles';
+
+function iniciar(pub: Publico) {
+  $('espera').hidden = true; $('app').hidden = false;
+  const casa: Casa = leerCasa(pub), notas = notasUbicadas(casa), proyecto = comoProyecto(pub);
+  document.title = pub.nombre;
+  $('nombre').textContent = pub.nombre;
+  $('fecha').textContent = `Actualizado ${new Date(pub.actualizado).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+
+  let pestana: Pestana = 'd3', sala = '', elegido: string | null = null, hoja = 0;
+  const hab = () => casa.habitaciones.find((h) => h.sala.id === sala);
+
+  // --- 3D ---
+  const tactil = matchMedia('(pointer: coarse)').matches;
+  if (!tactil) $('ayuda3d').textContent = 'Arrastra para girar, usa la rueda para acercar y el botón derecho para desplazar. Haz clic en un mueble para ver sus medidas.';
+  const visor = new Viewer($<HTMLCanvasElement>('lienzo3d'), { readOnly: { nextFrame: (f) => { requestAnimationFrame(f); } }, maxPixelRatio: tactil ? 1.75 : 2, shadowSize: tactil ? 1024 : 2048, loadImage: imagen });
+  visor.setGrid(!casa.plan);
+  const capas: Record<string, { texto: string; ver: boolean; si: boolean }> = {
+    muros: { texto: 'Muros', ver: true, si: !!casa.plan },
+    techo: { texto: 'Techo', ver: false, si: !!casa.plan?.roof },
+    acabados: { texto: 'Pisos y revestimientos', ver: true, si: !!Object.keys(pub.acabados).length },
+    nombres: { texto: 'Nombres', ver: true, si: !!casa.plan },
+    claves: { texto: 'Claves de muros y vanos', ver: false, si: !!casa.plan },
+    espacio: { texto: 'Espacio', ver: true, si: !casa.plan && !!pub.espacio },
+  };
+  const nombresCapa = [...new Set(pub.piezas.map((p) => p.layer!))].sort((a, b) => a.localeCompare(b, 'es'));
+  const ocultas = new Set<string>();
+  const rotulos = rotulosNotas(casa, notas);
+
+  function pintar3d() {
+    $('d3').classList.toggle('claves', capas.claves.ver);
+    $('d3').classList.toggle('sin-nombres', !capas.nombres.ver);
+    // de lejos y en una pantalla pequeña, los nombres completos se taparían unos a otros: queda la clave (H5) y el nombre está en la lista
+    const angosta = visor.viewSize().w < 700, plan = proyecto.plan;
+    visor.update(plan && angosta ? { ...proyecto, plan: { ...plan, rooms: plan.rooms?.map((r) => (r.id === sala ? r : { ...r, name: '' })) } } : proyecto, {
+      selected: new Set(casa.muebles.find((m) => m.nombre === elegido)?.piezas.map((p) => p.id)),
+      isHidden: (p) => ocultas.has(p.layer!), showRoom: capas.espacio.ver, showWalls: capas.muros.ver, showRoof: capas.techo.ver, showFloors: capas.acabados.ver,
+      catalog: pub.catalogo, pendingWalls: murosPorDefinir(pub.notas), notes: !capas.nombres.ver ? [] : angosta && !sala ? rotulos.map((r) => ({ ...r, text: `Nota ${r.n}` })) : rotulos,
+    });
+  }
+  /** Lleva la cámara a una caja vista desde `dir`, entera y centrada también con la pantalla en vertical. */
+  function encuadrar(min: Vec3, max: Vec3, dir: Vec3) {
+    const { w, h } = visor.viewSize(), c = [0, 1, 2].map((i) => (min[i] + max[i]) / 2) as Vec3;
+    const n = Math.hypot(...dir), d = dir.map((v) => v / n) as Vec3;
+    // ejes de la pantalla para esa dirección
+    const der: Vec3 = [d[2], 0, -d[0]], nd = Math.hypot(...der) || 1, r = der.map((v) => v / nd) as Vec3;
+    const up: Vec3 = [d[1] * r[2] - d[2] * r[1], d[2] * r[0] - d[0] * r[2], d[0] * r[1] - d[1] * r[0]];
+    // en el celular la ficha tapa la parte de abajo: se encuadra en lo que queda a la vista
+    const tapa = tapado('d3'), total = Math.tan((35 / 2) * Math.PI / 180), tv = total * (1 - tapa / h), th = total * (w / h);
+    let dist = 0;
+    for (const x of [min[0], max[0]]) for (const y of [min[1], max[1]]) for (const z of [min[2], max[2]]) {
+      const v = [x - c[0], y - c[1], z - c[2]], p = (e: Vec3) => Math.abs(v[0] * e[0] + v[1] * e[1] + v[2] * e[2]);
+      dist = Math.max(dist, p(r) / th + (v[0] * d[0] + v[1] * d[1] + v[2] * d[2]), p(up) / tv + (v[0] * d[0] + v[1] * d[1] + v[2] * d[2]));
+    }
+    dist *= 1.08;
+    const baja = dist * total * (tapa / h), meta = c.map((v, i) => v - up[i] * baja) as Vec3;
+    visor.setCamera(meta.map((v, i) => v + d[i] * dist) as Vec3, meta);
+  }
+  /** Píxeles del área de trabajo que cubre la ficha (solo cuando va pegada abajo, a todo el ancho). */
+  const tapado = (area: string) => ($('ficha').hidden || matchMedia('(min-width: 900px)').matches ? 0 : Math.max(0, $(area).getBoundingClientRect().bottom - $('ficha').getBoundingClientRect().top));
+  function encuadre(desdeArriba = false) {
+    const m = casa.muebles.find((x) => x.nombre === elegido), h = hab(), alto = casa.plan?.panelH ?? 2440;
+    let min: Vec3, max: Vec3, dir: Vec3 = [0.45, 0.95, 1];
+    if (m) { min = m.min; max = m.max; dir = haciaDentro(casa, m); const g = Math.max(350, Math.max(...m.size) * 0.45); min = min.map((v) => v - g) as Vec3; max = max.map((v) => v + g) as Vec3; }
+    else if (h) { min = [h.sala.x0, 0, h.sala.z0]; max = [h.sala.x1, alto, h.sala.z1]; dir = [0.25, 1.35, 0.9]; }
+    else if (casa.plan) {
+      const w = casa.plan.walls!;
+      min = [Math.min(...w.map((q) => q.x0)), 0, Math.min(...w.map((q) => q.z0))]; max = [Math.max(...w.map((q) => q.x1)), alto, Math.max(...w.map((q) => q.z1))];
+      // con la pantalla en vertical, la casa se mira a lo largo de su lado mayor: así ocupa mucho más
+      const v = visor.viewSize();
+      if (v.h > v.w && max[0] - min[0] > max[2] - min[2]) dir = [1, 1.15, 0.35];
+    } else {
+      const b = pub.piezas.map(partBounds);
+      min = [0, 1, 2].map((i) => Math.min(...b.map((q) => q.min[i]))) as Vec3; max = [0, 1, 2].map((i) => Math.max(...b.map((q) => q.max[i]))) as Vec3;
+      if (!b.length) { min = [0, 0, 0]; max = [1000, 1000, 1000]; }
+      dir = [0.7, 0.5, 1];
+    }
+    encuadrar(min, max, desdeArriba ? [0, 1, 0.001] : dir);
+  }
+  visor.onPick = (id) => { const p = pub.piezas.find((q) => q.id === id); if (p) elegir(p.group === elegido ? null : p.group!); };
+  $('encuadrar').onclick = () => encuadre();
+  $('arriba').onclick = () => encuadre(true);
+  $('lienzo3d').addEventListener('pointerdown', () => { $('ayuda3d').hidden = true; }, { once: true });
+
+  // --- capas ---
+  const caja = (texto: string, ver: boolean, cambiar: (v: boolean) => void) => {
+    const i = el('input'); i.type = 'checkbox'; i.checked = ver;
+    i.onchange = () => { cambiar(i.checked); pintar3d(); };
+    return el('label', '', i, texto);
+  };
+  $('capas').append(
+    ...Object.values(capas).filter((c) => c.si).map((c) => caja(c.texto, c.ver, (v) => { c.ver = v; })),
+    ...nombresCapa.map((n) => caja(n === 'Referencia' ? 'Equipos y decoración' : `Muebles: ${n.toLowerCase()}`, true, (v) => { if (v) ocultas.delete(n); else ocultas.add(n); })));
+  const abrirCapas = (v: boolean) => { $('capas').hidden = !v; $('capasBtn').setAttribute('aria-expanded', String(v)); };
+  $('capasBtn').onclick = () => abrirCapas($('capas').hidden);
+  document.addEventListener('pointerdown', (e) => { if (!(e.target as Element).closest('.barra')) abrirCapas(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { abrirCapas(false); elegir(null); } });
+
+  // --- planos ---
+  const lienzo = new Lienzo($('plano'));
+  lienzo.alTocar = (m) => elegir(m);
+  lienzo.alCambiarTamano = () => { if (pestana === 'planos') pintarPlano(); };
+  $('mas').onclick = () => lienzo.zoom(1 / 1.6);
+  $('menos').onclick = () => lienzo.zoom(1.6);
+  $('todo').onclick = () => lienzo.ajustar();
+
+  /** Hojas disponibles según la habitación elegida. */
+  function hojas(): { nombre: string; hacer: (esc: number) => Plano; w: number; h: number }[] {
+    const h = hab();
+    if (!casa.plan) return vistasMueble(casa, 1).map((v, i) => ({ nombre: ['Frente', 'Planta', 'Lado'][i] ?? v.titulo, hacer: (esc: number) => vistasMueble(casa, esc)[i], w: v.caja.w, h: v.caja.h }));
+    if (!h) { const w = casa.plan.walls!, X = Math.max(...w.map((q) => q.x1)) - Math.min(...w.map((q) => q.x0)), Z = Math.max(...w.map((q) => q.z1)) - Math.min(...w.map((q) => q.z0)); return [{ nombre: 'Planta general', hacer: (e) => plantaGeneral(casa, notas, e), w: X, h: Z }]; }
+    return [
+      { nombre: 'Planta', hacer: (e) => plantaHabitacion(casa, h, notas, e), w: h.sala.x1 - h.sala.x0, h: h.sala.z1 - h.sala.z0 },
+      ...murosConAlzado(casa, h).map(({ cara, lado }) => ({ nombre: `Muro ${lado}`, hacer: (e: number) => alzado(casa, h, cara, lado, notas, e), w: cara.a1 - cara.a0, h: casa.plan!.panelH ?? 2440 })),
+    ];
+  }
+  function pintarPlano() {
+    const lista = hojas();
+    hoja = Math.min(hoja, Math.max(0, lista.length - 1));
+    $('hojas').replaceChildren(...(lista.length > 1 ? lista.map((x, i) => {
+      const b = el('button', '', x.nombre);
+      b.setAttribute('aria-pressed', String(i === hoja));
+      b.onclick = () => { hoja = i; pintarPlano(); };
+      return b;
+    }) : []));
+    if (!lista.length || !lienzo.visible) return;
+    // las cotas se separan en píxeles: la escala se busca en dos pasos, porque su margen también ocupa sitio
+    const x = lista[hoja];
+    let p = x.hacer(lienzo.escalaPara(x.w, x.h) * 1.3);
+    p = x.hacer(lienzo.escalaPara(p.caja.w, p.caja.h));
+    lienzo.mostrar(p);
+    lienzo.marcar(elegido);
+    pintarDetalle();
+  }
+  function pintarDetalle() {
+    const h = hab(), out: HTMLElement[] = [];
+    if (h) {
+      const caj = el('div', '', el('h2', '', nombreHab(h)), el('p', '', `Superficie ${m2(h.area)} · altura de muros ${mm(casa.plan!.panelH ?? 2440)} mm`));
+      const ac = pub.acabados[h.sala.id], piso = nombreAcabado(ac?.floor, pub.catalogo), muro = nombreAcabado(ac?.walls, pub.catalogo);
+      const pend = notas.filter((n) => n.porDefinir && n.hab === h.sala.id);
+      if (piso) caj.append(el('p', '', `Piso: ${piso}`));
+      if (muro) caj.append(el('p', '', `Muros: ${muro}${pend.length ? `, salvo los muros por definir (${pend.length > 1 ? 'notas' : 'nota'} ${pend.map((n) => n.n).join(', ')})` : ''}`));
+      out.push(caj);
+    }
+    const suyas = h ? notas.filter((n) => n.sala === h.sala || !n.sala) : notas;
+    if (suyas.length) out.push(el('div', '', el('h2', '', 'Notas'), listaNotas(suyas)));
+    const vanos = h ? vanosDeHabitacion(casa, h) : casa.vanos;
+    if (vanos.length) {
+      const t = el('table'), cab = el('tr');
+      for (const s of ['Clave', 'Tipo', 'Ancho × alto', 'Antepecho']) cab.append(el('th', '', s));
+      t.append(el('thead', '', cab), el('tbody', '', ...vanos.map((v) => el('tr', '', el('td', '', v.o.tag ? `${v.id} (${v.o.tag})` : v.id), el('td', '', tipoVano(v)), el('td', '', `${mm(v.a1 - v.a0)} × ${mm(v.o.h)}`), el('td', '', v.o.y > 1 ? mm(v.o.y) : 'a piso')))));
+      out.push(el('div', '', el('h2', '', 'Puertas y ventanas'), t));
+    }
+    if (casa.plan) out.push(el('p', 'tenue', h ? 'Cotas interiores entre caras de muro. Trazo azul discontinuo: muebles colgados. Acerca el plano para ver las medidas pequeñas.' : 'Cotas interiores de cada habitación y totales de la casa. Elige una habitación para verla con más detalle.'));
+    $('detalle').replaceChildren(...out);
+  }
+  const listaNotas = (l: NotaUbicada[]) => el('ul', 'notas', ...l.map((n) => {
+    const lugar = [n.sala && (n.sala.name || n.sala.id), n.caras.length ? `muro ${n.caras[0].side}` : ''].filter(Boolean).join(', ');
+    return el('li', '', el('b', '', String(n.n)), el('span', '', n.texto, ...(lugar || n.porDefinir ? [el('small', '', [lugar, n.porDefinir ? 'acabado por definir' : ''].filter(Boolean).join(' · '))] : [])));
+  }));
+
+  // --- lista de muebles ---
+  function pintarMuebles() {
+    const cont = el('div'), h = hab();
+    const grupo = (titulo: string, l: Mueble[]) => {
+      if (!l.length) return;
+      cont.append(el('h2', '', titulo), el('ul', '', ...l.map((m) => {
+        const q = medidasMueble(m), b = el('button', '', m.corto, el('small', '', `${mm(q.ancho)} × ${mm(q.alto)} × ${mm(q.fondo)} mm`));
+        b.onclick = () => elegir(m.nombre);
+        return el('li', '', b);
+      })));
+    };
+    for (const x of h ? [h] : casa.habitaciones) grupo(nombreHab(x), casa.muebles.filter((m) => m.hab === x.sala.id));
+    if (!h) grupo(casa.habitaciones.length ? 'Sin habitación' : 'Muebles', casa.muebles.filter((m) => !m.hab));
+    if (!cont.childElementCount) cont.append(el('p', 'tenue', h ? 'Esta habitación no tiene muebles en el proyecto.' : 'El proyecto no tiene muebles.'));
+    else cont.prepend(el('p', 'tenue', 'Ancho × alto × fondo'));
+    $('muebles').replaceChildren(cont);
+  }
+
+  // --- ficha ---
+  function elegir(nombre: string | null) {
+    if (elegido === nombre) return;
+    elegido = nombre;
+    const m = casa.muebles.find((x) => x.nombre === nombre);
+    if (pestana === 'd3') pintar3d(); else if (pestana === 'planos') lienzo.marcar(nombre);
+    $('ficha').hidden = !m;
+    if (!m) return;
+    const q = medidasMueble(m), h = casa.habitaciones.find((x) => x.sala.id === m.hab);
+    const cerrar = el('button', 'cerrar', '×'); cerrar.setAttribute('aria-label', 'Cerrar'); cerrar.onclick = () => elegir(null);
+    const donde = [`Ancho × alto × fondo`, m.min[1] > 1 ? `a ${mm(m.min[1])} mm del piso` : 'apoyado en el piso', h && nombreHab(h)].filter(Boolean).join(' · ');
+    const datos = [el('p', 'med', `${mm(q.ancho)} × ${mm(q.alto)} × ${mm(q.fondo)} mm`), el('p', 'tenue', donde), el('p', '', `Material: ${materialesDe(casa, m).join(', ')}`)];
+    const piezas = el('details', '', el('summary', '', `Piezas (${m.piezas.length})`), el('table', '', el('tbody', '', ...m.piezas.map((p) => el('tr', '', el('td', '', p.name.startsWith(m.nombre) ? p.name.slice(m.nombre.length).trim() || p.name : p.name), el('td', '', medidas(isRotated(p) ? partBounds(p).size : p.size)))))));
+    const ir = (texto: string, f: () => void) => { const b = el('button', '', texto); b.onclick = f; return b; };
+    const acciones = el('div', 'acciones');
+    acciones.append(ir('Ver en 3D', () => { cambiar('d3'); encuadre(); }));
+    if (h) acciones.append(ir('Ver en plano', () => { ponerSala(h.sala.id, false); hoja = 0; cambiar('planos'); requestAnimationFrame(() => lienzo.enfocar(m.nombre, tapado('plano'))); }));
+    $('ficha').replaceChildren(el('div', 'cabeza', el('h2', '', m.corto), cerrar), ...datos, acciones, piezas);
+    $('ficha').scrollTop = 0;
+    if (pestana === 'planos') lienzo.asomar(m.nombre, tapado('plano'));
+  }
+
+  // --- navegación ---
+  function cambiar(p: Pestana) {
+    pestana = p;
+    for (const s of ['d3', 'planos', 'muebles']) $(s).hidden = s !== p;
+    document.querySelectorAll<HTMLElement>('nav button').forEach((b) => { if (b.dataset.tab === p) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+    $('capasBtn').hidden = p !== 'd3'; abrirCapas(false);
+    (document.querySelector('.barra') as HTMLElement).hidden = !casa.plan && p !== 'd3';
+    if (p === 'd3') pintar3d(); else if (p === 'planos') pintarPlano(); else pintarMuebles();
+  }
+  function ponerSala(id: string, mover = true) {
+    if (id === sala) return;
+    sala = id; hoja = 0;
+    $<HTMLSelectElement>('sala').value = id;
+    if (!mover) return;
+    if (elegido && casa.muebles.find((m) => m.nombre === elegido)?.hab !== id) elegir(null);
+    if (pestana === 'd3') { pintar3d(); encuadre(); } else if (pestana === 'planos') pintarPlano(); else pintarMuebles();
+  }
+  document.querySelectorAll<HTMLElement>('nav button').forEach((b) => { b.onclick = () => { elegir(null); cambiar(b.dataset.tab as Pestana); }; });
+  $('salaCaja').hidden = !casa.plan;
+  $('sala').append(new Option('Toda la casa', ''), ...casa.habitaciones.map((h) => new Option(nombreHab(h), h.sala.id)));
+  $('sala').onchange = () => ponerSala($<HTMLSelectElement>('sala').value);
+  cambiar('d3');
+  requestAnimationFrame(() => encuadre());
+}
+
+/** Dirección para mirar un mueble: desde el centro de su habitación y algo desde arriba. */
+function haciaDentro(casa: Casa, m: Mueble): Vec3 {
+  const h = casa.habitaciones.find((x) => x.sala.id === m.hab);
+  if (!h) return [0.6, 0.5, 1];
+  const dx = h.sala.cx - (m.min[0] + m.max[0]) / 2, dz = h.sala.cz - (m.min[2] + m.max[2]) / 2, n = Math.hypot(dx, dz);
+  return n < 200 ? [0.3, 1, 0.8] : [dx / n, 0.75, dz / n];
+}
+
+/** Rótulos de las notas en el espacio: sobre el muro anotado o en el centro de la habitación; las generales van solo en la lista. */
+function rotulosNotas(casa: Casa, notas: NotaUbicada[]): { n: number; pos: Vec3; text: string }[] {
+  return notas.flatMap((n) => {
+    const text = `${n.n} · ${n.texto}`;
+    if (n.caras.length) {
+      const f = [...n.caras].sort((a, b) => b.a1 - b.a0 - (a.a1 - a.a0))[0], a = (f.a0 + f.a1) / 2, y = (casa.plan!.panelH ?? 2440) * 0.8;
+      return [{ n: n.n, text, pos: (f.axis === 'z' ? [a, y, f.c + f.n * 20] : [f.c + f.n * 20, y, a]) as Vec3 }];
+    }
+    return n.sala ? [{ n: n.n, text, pos: [n.sala.cx, 1500, n.sala.cz] as Vec3 }] : [];
+  });
+}
+
+void abrir();
