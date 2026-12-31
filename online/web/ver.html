@@ -15,7 +15,7 @@
   <main id="espera"><div class="logo">Mueble<span>CAD</span></div><p id="esperaTexto" role="status">Cargando el proyecto…</p><button id="reintentar" hidden>Reintentar</button></main>
   <div id="app" hidden>
     <header>
-      <div class="titulo"><h1 id="nombre"></h1><small id="fecha" class="tenue"></small></div>
+      <div class="titulo"><div><h1 id="nombre"></h1><small id="fecha" class="tenue"></small></div><button id="miAgente"></button></div>
       <nav aria-label="Secciones">
         <button data-tab="d3" aria-current="page">Vista 3D</button><button data-tab="planos">Planos</button><button data-tab="muebles">Muebles</button>
       </nav>
@@ -42,6 +42,7 @@
     <aside id="ficha" role="region" aria-label="Datos del mueble" hidden></aside>
     <footer>Verificar medidas en obra · medidas en mm</footer>
   </div>
+  <dialog id="cuenta"></dialog>
   <script type="module" src="./ver.ts"></script>
 </body>
 </html>

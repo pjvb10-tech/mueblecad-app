@@ -169,6 +169,12 @@ export function aPublico(project: Project, o: { catalogo: unknown; notas: Nota[]
   });
 }
 
+/** El visor y las herramientas trabajan con un Project completo: lo que no se publica va vacío. */
+export const comoProyecto = (p: Publico): Project => ({
+  name: p.nombre, kerf: 0, parts: p.piezas, room: p.espacio, plan: p.plano, finishes: p.acabados,
+  materials: p.materiales.map((m) => ({ ...m, sheetW: 0, sheetH: 0 })),
+});
+
 /** Superficie resuelta con la biblioteca publicada (nombre y formato), para los textos del visor. */
 export const nombreAcabado = (s: SurfaceFinish | undefined, catalogo: TextureItem[]) => {
   const r = resolveSurface(s, catalogo);

@@ -227,3 +227,6 @@ export function decimateMesh(positions: ArrayLike<number>, indices: ArrayLike<nu
   }
   return cleanMesh(best.positions, best.indices);
 }
+
+/** Pieza con la malla resumida (triángulos, caja), nunca sus vértices. */
+export const meshSlim = <T extends { mesh?: Parameters<typeof meshSummary>[0] }>(p: T) => (p.mesh ? { ...p, mesh: meshSummary(p.mesh) } : p);

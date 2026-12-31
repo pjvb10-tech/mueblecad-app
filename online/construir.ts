@@ -22,12 +22,15 @@ export const config = {
       src: '/(.*)', continue: true,
       headers: {
         'content-security-policy': CSP, 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex, nofollow, noarchive', 'x-content-type-options': 'nosniff',
-        'cross-origin-opener-policy': 'same-origin', 'cross-origin-resource-policy': 'same-origin', 'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+        'cross-origin-opener-policy': 'same-origin', 'cross-origin-resource-policy': 'same-origin', 'x-frame-options': 'DENY', 'permissions-policy': 'camera=(), microphone=(), geolocation=()',
       },
     },
     { src: '/assets/(.*)', continue: true, headers: { 'cache-control': 'public, max-age=31536000, immutable' } },
-    { src: '/api/(.*)', dest: '/api' },
+    { src: '/(?:api|oauth)/(.*)', dest: '/api' },
+    { src: '/\\.well-known/oauth-(.*)', dest: '/api' },
+    { src: '/mcp', dest: '/api' },
     { src: '/ver', dest: '/ver.html' },
+    { src: '/(autorizar|privacidad|condiciones)', dest: '/$1.html' },
     { handle: 'filesystem' },
   ],
 };

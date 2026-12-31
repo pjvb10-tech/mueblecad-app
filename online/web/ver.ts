@@ -4,6 +4,7 @@ import { Viewer } from '../../src/web/viewer';
 import { isRotated, partBounds } from '../../src/core/solids';
 import type { Vec3 } from '../../src/core/types';
 import { comoProyecto, leerCasa, m2, materialesDe, medidas, medidasMueble, mm, murosPorDefinir, nombreHab, notasUbicadas, tipoVano, vanosDeHabitacion, type Casa, type Mueble, type NotaUbicada } from './datos';
+import { botonGoogle } from './entrada';
 import { Lienzo } from './lienzo';
 import { alzado, murosConAlzado, plantaGeneral, plantaHabitacion, vistasMueble, type Plano } from './planos';
 
@@ -20,7 +21,18 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, clase = '', ...hijos:
 
 /** El secreto va detrás de «#»: el navegador no lo envía en la dirección, así que no queda en registros. Viaja solo en una cabecera. */
 const token = () => decodeURIComponent(location.hash.slice(1));
-const pedir = (ruta: string) => fetch(ruta, { headers: { 'x-enlace': token() }, credentials: 'omit', cache: 'no-cache' });
+/**
+ * De dónde viene el proyecto: de un enlace (el visitante no necesita cuenta y no se mandan galletas) o, desde el panel, de la propia cuenta
+ * con ?propio=id o ?compartido=id.
+ */
+const deCuenta = (() => {
+  const p = new URLSearchParams(location.search), id = /^[0-9a-f-]{36}$/;
+  if (id.test(p.get('propio') ?? '')) return `/api/proyectos/${p.get('propio')}/ver`;
+  return id.test(p.get('compartido') ?? '') ? `/api/compartidos/${p.get('compartido')}/ver` : null;
+})();
+const pedir = (huella = '') => (deCuenta
+  ? fetch(deCuenta + (huella && `/${huella}`), { cache: 'no-cache' })
+  : fetch(huella ? `/api/ver/texturas/${huella}` : '/api/ver', { headers: { 'x-enlace': token() }, credentials: 'omit', cache: 'no-cache' }));
 
 let clave = '';
 async function abrir() {
@@ -28,10 +40,13 @@ async function abrir() {
   $('espera').hidden = false; $('app').hidden = true; $('reintentar').hidden = true;
   $('esperaTexto').textContent = 'Cargando el proyecto…';
   try {
-    const r = /^[\w-]{43}$/.test(clave) ? await pedir('/api/ver') : null;
+    const r = deCuenta || /^[\w-]{43}$/.test(clave) ? await pedir() : null;
+    if (r?.status === 401) { location.replace('/'); return; }
     if (!r || r.status === 404) { $('esperaTexto').textContent = 'Este enlace no está disponible. Pide uno nuevo a quien te lo envió.'; return; }
     if (!r.ok) throw new Error();
     iniciar(await r.json() as Publico);
+    $('miAgente').textContent = deCuenta ? 'Volver al panel' : 'Usar mi agente';
+    $('miAgente').onclick = deCuenta ? () => { location.href = '/'; } : () => void ofrecerCuenta(r.headers.get('x-copia') === '1');
   } catch {
     $('esperaTexto').textContent = 'No se pudo cargar el proyecto. Revisa tu conexión e inténtalo de nuevo.';
     $('reintentar').hidden = false;
@@ -42,7 +57,7 @@ window.addEventListener('hashchange', () => { if (token() !== clave) location.re
 
 const imagen = async (huella: string): Promise<HTMLImageElement | null> => {
   try {
-    const r = await pedir(`/api/ver/texturas/${encodeURIComponent(huella)}`);
+    const r = await pedir(encodeURIComponent(huella));
     if (!r.ok) return null;
     const img = new Image(), url = URL.createObjectURL(await r.blob());
     img.src = url;
@@ -51,6 +66,33 @@ const imagen = async (huella: string): Promise<HTMLImageElement | null> => {
     return img;
   } catch { return null; }
 };
+
+/** Ofrece llevar este proyecto a la cuenta de quien mira. El visor no sabe ni muestra nada de quien lo compartió. */
+async function ofrecerCuenta(copia: boolean) {
+  const d = $<HTMLDialogElement>('cuenta'), mal = el('p', 'error'), cabeceras = { 'x-enlace': token() };
+  mal.setAttribute('role', 'alert');
+  const s = await fetch('/api/sesion').then((r) => (r.ok ? r.json() : null), () => null) as { csrf: string; cuenta: { nombre: string } } | null;
+  const mandar = async (ruta: string, csrf = '') => {
+    const r = await fetch(ruta, { method: 'POST', headers: { ...cabeceras, 'x-csrf': csrf }, body: '{}' }), j = await r.json().catch(() => null);
+    if (!r.ok) throw new Error(j?.error ?? 'No se pudo completar. Inténtalo de nuevo.');
+    return j;
+  };
+  let accion: HTMLElement;
+  if (s) {
+    const b = el('button', 'primario', 'Agregar a mi cuenta');
+    b.onclick = async () => { b.disabled = true; try { await mandar('/api/compartidos', s.csrf); location.href = '/#compartidos'; } catch (e) { mal.textContent = (e as Error).message; b.disabled = false; } };
+    accion = el('div', '', el('p', 'tenue', `Entraste como ${s.cuenta.nombre}`), b);
+  } else {
+    const { google } = await fetch('/api/entrada').then((r) => r.json(), () => ({ google: false }));
+    accion = el('div', '', botonGoogle('Continuar con Google', () => mandar('/api/google/iniciar'), (m) => { mal.textContent = m; }, google), ...(google ? [] : [el('p', 'tenue', 'Aún no configurado')]));
+  }
+  const cerrar = el('button', '', 'Ahora no'); cerrar.onclick = () => d.close();
+  d.replaceChildren(el('h2', '', 'Entrar para usar mi agente'),
+    el('p', '', 'Agrega este proyecto a tu cuenta y conecta Claude, ChatGPT o Gemini para que lo consulten y lo midan por ti.'),
+    el('p', '', copia ? 'Es de solo lectura, pero puedes hacer una copia tuya y modificarla. El original nunca cambia.' : 'Es de solo lectura: el original nunca cambia.'),
+    el('p', 'tenue', `Si quien lo compartió revoca el enlace, dejarás de verlo${copia ? '; las copias que hayas hecho se conservan' : ''}.`), accion, mal, cerrar);
+  d.showModal();
+}
 
 // --- aplicación ---------------------------------------------------------------------------------------
 

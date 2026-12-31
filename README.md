@@ -170,7 +170,7 @@ claude mcp add mueblecad -e MUEBLECAD_DATA=C:\Users\TU_USUARIO\Documents\MuebleC
 
 ## Versión en línea
 
-Para compartir un proyecto con un enlace de solo lectura que se abre en el celular (probado en local, sin publicar): ver [docs/online.md](docs/online.md).
+Para compartir un proyecto con un enlace de solo lectura que se abre en el celular, y para trabajar en él con un agente por MCP remoto: ver [docs/online.md](docs/online.md).
 
 ## Estructura
 

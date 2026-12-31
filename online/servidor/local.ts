@@ -3,16 +3,17 @@ import http from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { BD } from './bd';
+import type { Opciones } from './opciones';
 
 const TIPOS: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 type Ruta = { src?: string; handle?: string; dest?: string; headers?: Record<string, string>; continue?: boolean };
 
 /** Imita a Vercel sirviendo su misma carpeta de salida: rutas y cabeceras de config.json, archivos de static y la función compilada. */
-export async function servir(salida: string, bd: BD, puerto: number): Promise<{ url: string; cerrar: () => Promise<void> }> {
+export async function servir(salida: string, bd: BD, puerto: number, op?: Partial<Opciones>): Promise<{ url: string; cerrar: () => Promise<void> }> {
   const { routes } = JSON.parse(fs.readFileSync(path.join(salida, 'config.json'), 'utf8')) as { routes: Ruta[] };
   const estaticos = path.join(salida, 'static');
   const funcion = createRequire(import.meta.url)(path.join(salida, 'functions', 'api.func', 'index.js')) as typeof import('./funcion');
-  const api = funcion.manejadorCon(bd);
+  const api = funcion.manejadorCon(bd, op);
   const servidor = http.createServer((req, res) => {
     let ruta = (req.url ?? '/').split('?')[0];
     for (const r of routes) {
@@ -20,7 +21,7 @@ export async function servir(salida: string, bd: BD, puerto: number): Promise<{ 
       if (!m) continue;
       for (const [k, v] of Object.entries(r.headers ?? {})) res.setHeader(k, v);
       if (r.continue) continue;
-      if (r.dest) ruta = r.dest;
+      if (r.dest) ruta = r.dest.replace('$1', m[1] ?? '');
       break;
     }
     if (ruta === '/api') { void api(req, res); return; }

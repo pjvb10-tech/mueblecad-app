@@ -2,8 +2,8 @@ import { z } from 'zod';
 import type { Kit } from './mcpKit';
 import type { Store } from './store';
 import type { Library } from './library';
-import { CATEGORIES, MAX_IMAGE_BYTES } from './library';
-import { parseCatalog, SIDES, type Side } from '../src/core/finish';
+import tx from './texturas.cjs';
+import { CATEGORIES, parseCatalog, SIDES, type Side } from '../src/core/finish';
 import { clearFinish, describeFinishes, setFinish, type SideSpec } from '../src/core/finishEdit';
 import { estimateTiles, resolveTileSpec, roomTileRegions } from '../src/core/tiles';
 import { effectiveFinishes } from '../src/core/finish';
@@ -26,21 +26,21 @@ const adjust = {
 };
 const sideSpec = z.object({ texture: z.string().optional().describe("Id de textura; '' = ese muro sin revestir; omitido = copia/ajusta el general"), ...adjust }).strict().nullable();
 
-export function registerFinishTools(kit: Kit, store: Store, lib: Library) {
+export function registerFinishTools(kit: Kit, store: Pick<Store, 'readProject' | 'updateProject'>, lib: Library) {
   const catalog = () => parseCatalog(lib.readCatalog());
 
   kit.read('list_textures', 'Lista la biblioteca de texturas (texturas/catalogo.json): id, nombre, categoría, tamaño de pieza (w×h mm), junta, patrón, veta y si es imagen o color liso. EN: list the texture library.', {}, () =>
     catalog().map((t) => ({ id: t.id, nombre: t.nombre, categoria: t.categoria, tipo: t.archivo ? 'imagen' : 'color', archivo: t.archivo, color: t.color, piezaMm: `${t.w}x${t.h}`, w: t.w, h: t.h, junta: t.junta, colorJunta: t.colorJunta, veta: t.veta, patron: t.patron })));
 
   kit.files('add_texture',
-    `Agrega una textura a la biblioteca desde UNA de estas fuentes: path (ruta local ABSOLUTA de una imagen de UNA pieza/baldosa), base64 (+ filename) o color (#rrggbb liso). Validación: nombre saneado, solo png/jpg/jpeg/webp comprobados por firma del archivo, máx. ${MAX_IMAGE_BYTES / 1024 / 1024} MB, nunca sobrescribe un archivo existente. No descarga de internet: si la imagen está en la web, descárgala tú y pasa la ruta. w×h es el tamaño REAL de la pieza en mm. EN: add a texture from a local image path, base64 or a flat colour.`,
+    `Agrega una textura a la biblioteca desde UNA de estas fuentes: path (ruta local ABSOLUTA de una imagen de UNA pieza/baldosa), base64 (+ filename) o color (#rrggbb liso). Validación: nombre saneado, solo png/jpg/jpeg/webp comprobados por firma del archivo, máx. ${tx.MAX_BYTES / 1024 / 1024} MB, nunca sobrescribe un archivo existente. No descarga de internet: si la imagen está en la web, descárgala tú y pasa la ruta. w×h es el tamaño REAL de la pieza en mm. EN: add a texture from a local image path, base64 or a flat colour.`,
     {
       path: z.string().optional().describe('Ruta local absoluta de la imagen (png/jpg/jpeg/webp). No se aceptan enlaces simbólicos ni rutas de red.'),
       base64: z.string().optional().describe('Imagen en base64 (con o sin prefijo data:)'),
       filename: z.string().optional().describe('Nombre de archivo con extensión (obligatorio con base64; con path, por omisión el de la ruta). Se sanea.'),
       color: hex.optional().describe('Color liso (#rrggbb) en lugar de imagen'),
       nombre: z.string().max(80).optional().describe('Nombre visible'),
-      categoria: z.enum(CATEGORIES as [string, ...string[]]).optional(),
+      categoria: z.enum(CATEGORIES).optional(),
       w: z.number().min(20).max(3000).optional().describe('Ancho real de la pieza (mm), 600 por omisión'),
       h: z.number().min(20).max(3000).optional().describe('Alto real de la pieza (mm), 600 por omisión'),
       junta: z.number().min(0).max(30).optional(), colorJunta: hex.optional(), veta: veta.optional(), patron: patron.optional(),
@@ -59,7 +59,7 @@ export function registerFinishTools(kit: Kit, store: Store, lib: Library) {
 
   kit.files('update_texture', 'Cambia datos de una textura de la biblioteca (nombre, categoría, tamaño de pieza, junta, color de junta, veta, patrón, o el color si es liso). No cambia el id ni la imagen. EN: edit a texture entry.',
     {
-      id: z.string(), nombre: z.string().max(80).optional(), categoria: z.enum(CATEGORIES as [string, ...string[]]).optional(),
+      id: z.string(), nombre: z.string().max(80).optional(), categoria: z.enum(CATEGORIES).optional(),
       color: hex.optional().describe('Solo para texturas de color liso'),
       w: z.number().min(20).max(3000).optional(), h: z.number().min(20).max(3000).optional(), junta: z.number().min(0).max(30).optional(),
       colorJunta: hex.optional(), veta: veta.optional(), patron: patron.optional(),

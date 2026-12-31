@@ -1,95 +1,147 @@
 import type { Nota } from '../publico';
 import type { Limites } from '../servidor/limites';
+import { pintarAgentes } from './agentes';
+import { $, api, boton, botonCopiar, campo, el, fecha, fechaHora, ponerCsrf, SinSesion, tomarAviso } from './dom';
+import { mcadFileName } from '../../src/core/mcad';
+import { botonGoogle, pintarEntrada } from './entrada';
 
-interface Enlace { id: string; etiqueta: string; creado: string; caduca: string | null; caducado: boolean }
-interface Proyecto { id: string; nombre: string; notas: Nota[]; faltan: { usadas: string[]; sinCatalogo: string[]; archivos: string[] }; actualizado: string; bytes: number; enlaces: Enlace[] }
+interface Enlace { id: string; etiqueta: string; creado: string; caduca: string | null; caducado: boolean; copia: boolean }
+interface Compartido { id: string; nombre: string; actualizado: string; copia: boolean; caduca: string | null }
+interface Proyecto { id: string; nombre: string; revision: number; notas: Nota[]; faltan: { usadas: string[]; sinCatalogo: string[]; archivos: string[] }; actualizado: string; bytes: number; enlaces: Enlace[] }
 interface Sala { id: string; nombre: string; muros: { clave: string; lado: string; largo: number; aberturas: string[] }[] }
+interface Cuenta { nombre: string; google: boolean; correo: string | null; clave: boolean; admin: boolean }
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, clase = '', ...hijos: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (clase) e.className = clase;
-  e.append(...hijos);
-  return e;
-}
-const boton = (texto: string, f: () => unknown, clase = '') => { const b = el('button', clase, texto); b.type = 'button'; b.onclick = () => void f(); return b; };
 const mb = (b: number) => b > 0 && b < 52429 ? 'menos de 0,1 MB' : `${(b / 1048576).toLocaleString('es', { maximumFractionDigits: 1 })} MB`;
-const fecha = (s: string) => new Date(s).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' });
+/** La revisión que se está mostrando: si entretanto la cambió un agente, el servidor avisa en vez de pisarla. */
+const vista = (p: Proyecto) => ({ 'x-revision': String(p.revision) });
 
-let csrf = '', limites: Limites, proyectos: Proyecto[] = [];
+let limites: Limites, proyectos: Proyecto[] = [], cuenta: Cuenta, conGoogle = false, urlMcp = '';
 
-class Error401 extends Error {}
-async function api(metodo: string, ruta: string, body?: BodyInit): Promise<any> {
-  let r: Response;
-  try { r = await fetch(`/api/${ruta}`, { method: metodo, headers: csrf ? { 'x-csrf': csrf } : {}, body }); } catch { throw new Error('No hay conexión con el servidor. Inténtalo de nuevo.'); }
-  const j = await r.json().catch(() => null);
-  if (r.status === 401) throw new Error401(j?.error);
-  if (!r.ok) throw new Error(j?.error ?? (r.status === 413 ? 'El archivo es demasiado grande.' : 'El servicio no está disponible por ahora.'));
-  return j;
-}
 function decir(texto: string, mal = false) {
   $('mensaje').hidden = !texto; $('mensaje').textContent = texto; $('mensaje').classList.toggle('mal', mal);
+  if (texto) $('mensaje').scrollIntoView({ block: 'nearest' });
 }
 /** Ejecuta una acción mostrando el progreso y el error donde corresponde. */
 async function hacer(progreso: string, f: () => Promise<string | void>) {
   decir(progreso);
   $<HTMLButtonElement>('subir').disabled = true;
   try { const fin = await f(); await cargar(); decir(fin ?? ''); } catch (e) {
-    if (e instanceof Error401) { salirDePantalla(); return; }
+    if (e instanceof SinSesion) { await salirDePantalla(); return; }
     await cargar().catch(() => {});
     decir((e as Error).message, true);
   } finally { $<HTMLButtonElement>('subir').disabled = false; }
 }
 
 // --- entrada ---
-function salirDePantalla() { csrf = ''; $('panel').hidden = true; $('entrada').hidden = false; $('clave').focus(); }
+async function salirDePantalla(aviso = '') {
+  $('panel').hidden = true; $('entrada').hidden = false;
+  await pintarEntrada($('formulario'), { volver: '/', aviso, listo: iniciar });
+}
 async function iniciar() {
+  const aviso = tomarAviso();
   try {
     const s = await api('GET', 'sesion');
-    csrf = s.csrf; limites = s.limites;
+    ponerCsrf(s.csrf); limites = s.limites; cuenta = s.cuenta; conGoogle = s.google; urlMcp = s.mcp;
     await cargar();
     $('entrada').hidden = true; $('panel').hidden = false;
-  } catch (e) {
-    salirDePantalla();
-    if (!(e instanceof Error401)) $('errorEntrar').textContent = (e as Error).message;
-  }
+    if (aviso) decir(aviso);
+    if (location.hash.length > 1) document.querySelector(location.hash.replace(/[^#\w]/g, ''))?.scrollIntoView();
+  } catch (e) { await salirDePantalla(e instanceof SinSesion ? aviso : (e as Error).message); }
 }
-$('entrar').onsubmit = async (e) => {
-  e.preventDefault();
-  $('errorEntrar').textContent = '';
-  try {
-    await api('POST', 'entrar', JSON.stringify({ clave: $<HTMLInputElement>('clave').value }));
-    $<HTMLInputElement>('clave').value = '';
-    await iniciar();
-  } catch (x) { $('errorEntrar').textContent = (x as Error).message; }
-};
-$('salir').onclick = async () => { await api('POST', 'salir').catch(() => {}); salirDePantalla(); };
+
+// --- cuenta ---
+async function pintarCuenta() {
+  const c = await api('GET', 'sesion'); cuenta = c.cuenta;
+  const salir = (todas: boolean) => async () => { await api('POST', 'salir', JSON.stringify({ todas })).catch(() => {}); await salirDePantalla(); };
+  const google = cuenta.google
+    ? el('div', '', el('h3', '', 'Google'), el('p', 'tenue', `Vinculada: ${cuenta.correo ?? ''}`), ...(cuenta.clave ? [boton('Desvincular', () => confirmar('Desvincular Google', 'Seguirás entrando con tu clave de acceso. Tus proyectos no cambian.', 'Desvincular', () => hacer('Desvinculando…', async () => { await api('DELETE', 'google'); return 'Google desvinculado.'; })))] : [el('p', 'tenue', 'Es tu forma de entrar, así que no se puede desvincular.')]))
+    : el('div', '', el('h3', '', 'Google'), el('p', 'tenue', conGoogle ? 'Vincúlala para entrar sin la clave. Conservas todos tus proyectos.' : 'Aún no configurado'), botonGoogle('Vincular con Google', () => api('POST', 'google/iniciar', JSON.stringify({ vincular: true, volver: '/' })), (m) => decir(m, true), conGoogle));
+  $('cuentaCaja').replaceChildren(el('p', '', `Entraste como ${cuenta.nombre}`), google, el('div', 'fila', boton('Salir', salir(false)), boton('Cerrar todas las sesiones', salir(true))),
+    el('div', '', el('h3', '', 'Tus datos'), el('p', 'tenue', 'Descarga todos tus proyectos y sus notas, o borra la cuenta con todo lo que contiene.'), el('div', 'fila', boton('Descargar mis proyectos', () => hacer('Preparando la descarga…', descargarTodo)), boton('Borrar mi cuenta', dialogoBorrarCuenta, 'peligro'))));
+  await pintarAdmin();
+}
+
+/** Un .zip hecho en el navegador con el .mcad de cada proyecto y sus notas. */
+async function descargarTodo(): Promise<string> {
+  if (!proyectos.length) throw new Error('No tienes proyectos que descargar.');
+  const { zipSync, strToU8 } = await import('fflate');
+  const archivos: Record<string, Uint8Array> = {};
+  for (const p of proyectos) {
+    const r = await fetch(`/api/proyectos/${p.id}/archivo`);
+    if (!r.ok) throw new Error(`No se pudo descargar «${p.nombre}».`);
+    let base = mcadFileName(p.nombre).replace(/\.mcad$/, '');
+    for (let i = 2; archivos[`${base}.mcad`]; i++) base = `${mcadFileName(p.nombre).replace(/\.mcad$/, '')} (${i})`;
+    archivos[`${base}.mcad`] = new Uint8Array(await r.arrayBuffer());
+    if (p.notas.length) archivos[`${base} - notas.txt`] = strToU8(p.notas.map((n, i) => `${i + 1}. ${n.texto}${n.hab ? ` (${[n.hab, n.muro].filter(Boolean).join(', ')})` : ''}`).join('\r\n'));
+  }
+  const a = el('a'); a.href = URL.createObjectURL(new Blob([zipSync(archivos) as Uint8Array<ArrayBuffer>], { type: 'application/zip' })); a.download = 'MuebleCAD - mis proyectos.zip';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  return 'Descarga lista.';
+}
+
+function dialogoBorrarCuenta() {
+  const t = el('input'), mal = el('p', 'error'); t.autocomplete = 'off'; t.required = true;
+  const b = el('button', 'peligro', 'Borrar todo');
+  abrirDialogo('Borrar mi cuenta', [el('p', '', 'Se borrarán tus proyectos, su historial, tus enlaces y el acceso de tus agentes. No se puede deshacer. Las copias que otras personas hicieron con tu permiso no se borran.'), campo('Escribe BORRAR para confirmar', t), mal], [cerrar(), b], async () => {
+    try { await api('DELETE', 'cuenta', JSON.stringify({ confirmar: t.value.trim() })); dialogo.close(); await salirDePantalla('Tu cuenta y tus datos se borraron.'); } catch (e) { mal.textContent = (e as Error).message; }
+  });
+}
+
+/** Solo para quien administra: cuentas y espacio, sin nada de los proyectos ajenos. */
+async function pintarAdmin() {
+  $('admin').hidden = !cuenta.admin;
+  if (!cuenta.admin) return;
+  const a = await api('GET', 'admin') as { cuentas: { id: string; nombre: string; creado: string; admin: boolean; suspendida: boolean; proyectos: number; bytes: number }[]; maximo: number; bytes: number; tope: number; registro: string };
+  $('adminCaja').replaceChildren(
+    el('p', '', `${a.cuentas.length} de ${a.maximo} cuentas · ${mb(a.bytes)} de ${mb(a.tope)} usados · registro ${a.registro === 'abierto' ? 'abierto' : 'por lista'}`),
+    el('ul', 'lineas', ...a.cuentas.map((c) => el('li', '',
+      el('span', '', c.nombre, el('small', '', `${c.suspendida ? 'Suspendida · ' : ''}${c.proyectos} ${c.proyectos === 1 ? 'proyecto' : 'proyectos'} · ${mb(c.bytes)} · desde ${fecha(c.creado)}`)),
+      ...(c.admin ? [el('small', 'tenue', 'Administra')] : [c.suspendida
+        ? boton('Reactivar', () => hacer('Reactivando…', async () => { await api('PUT', `admin/${c.id}`, JSON.stringify({ suspender: false })); return 'Cuenta reactivada.'; }))
+        : boton('Suspender', () => confirmar('Suspender cuenta', `${c.nombre} no podrá entrar, y sus agentes y enlaces dejarán de funcionar. No se borra nada y puedes reactivarla.`, 'Suspender', () => hacer('Suspendiendo…', async () => { await api('PUT', `admin/${c.id}`, JSON.stringify({ suspender: true })); return 'Cuenta suspendida.'; })), 'peligro')])))));
+}
 
 // --- proyectos ---
 async function cargar() {
   proyectos = (await api('GET', 'proyectos')).proyectos;
-  $('cuenta').textContent = `${proyectos.length} de ${limites.proyectos} proyectos`;
+  $('cantidad').textContent = `${proyectos.length} de ${limites.proyectos} proyectos`;
   $('espacio').textContent = `${mb(proyectos.reduce((s, p) => s + p.bytes, 0))} de ${mb(limites.porUsuario)} usados`;
   $('lista').replaceChildren(...proyectos.map(tarjeta));
+  await Promise.all([pintarCompartidos(), pintarCuenta(), pintarAgentes($('agentesCaja'), urlMcp, { hacer, confirmar })]);
   if (!proyectos.length) $('lista').append(el('p', 'tenue', 'Sube un archivo .mcad guardado desde MuebleCAD para crear un enlace de solo lectura.'));
 }
 
+async function pintarCompartidos() {
+  const { compartidos } = await api('GET', 'compartidos') as { compartidos: Compartido[] };
+  $('compartidos').hidden = !compartidos.length;
+  $('compartidosCaja').replaceChildren(...compartidos.map((c) => el('article', 'tarjeta',
+    el('div', '', el('h2', '', c.nombre), el('p', 'tenue', `Solo lectura · actualizado ${fecha(c.actualizado)}${c.caduca ? ` · disponible hasta el ${fecha(c.caduca)}` : ''}`)),
+    el('p', 'tenue', `Tus agentes pueden consultarlo y medirlo. Si quien lo compartió revoca el enlace, desaparece de aquí${c.copia ? '; las copias que hagas se conservan' : ''}.`),
+    el('div', 'fila', boton('Ver', () => { location.href = `/ver?compartido=${c.id}`; }),
+      ...(c.copia ? [boton('Hacer una copia', () => hacer('Copiando…', async () => { const { proyecto } = await api('POST', `compartidos/${c.id}/copia`); return `Se creó «${proyecto.nombre}» en tus proyectos. Puedes modificarla: el original no cambia.`; }))] : []),
+      boton('Quitar', () => confirmar('Quitar de mi cuenta', `«${c.nombre}» dejará de aparecer y tus agentes no podrán consultarlo. Para volver a agregarlo necesitas el enlace.`, 'Quitar', () => hacer('Quitando…', async () => { await api('DELETE', `compartidos/${c.id}`); return 'Quitado de tu cuenta.'; })), 'peligro')))));
+}
+
 function tarjeta(p: Proyecto) {
-  const c = el('article', 'proyecto', el('div', '', el('h2', '', p.nombre), el('p', 'tenue', `Actualizado ${fecha(p.actualizado)} · ${mb(p.bytes)}`)));
+  const c = el('article', 'tarjeta', el('div', '', el('h2', '', p.nombre), el('p', 'tenue', `Actualizado ${fecha(p.actualizado)} · ${mb(p.bytes)}`)));
   const faltan = [...p.faltan.sinCatalogo, ...p.faltan.archivos];
   if (faltan.length) c.append(el('div', 'aviso',
     `Faltan texturas: ${faltan.join(', ')}. Elige en la carpeta de texturas de MuebleCAD (Documentos\\MuebleCAD\\texturas) el archivo catalogo.json y las imágenes; si seleccionas todo, se suben solo las que usa este proyecto.`,
     boton('Agregar texturas', () => elegirArchivos('fTexturas', (f) => subirTexturas(p, f)))));
   const enlaces = el('ul', 'lineas', ...p.enlaces.map((e) => el('li', '',
-    el('span', '', e.etiqueta || 'Enlace', el('small', '', `Creado ${fecha(e.creado)} · ${e.caducado ? 'caducó' : e.caduca ? 'caduca' : 'no caduca'}${e.caduca ? ` ${fecha(e.caduca)}` : ''}`)),
-    boton('Revocar', () => confirmar('Revocar enlace', `«${e.etiqueta || 'Enlace'}» dejará de abrir el proyecto. No se puede deshacer.`, 'Revocar', () => hacer('Revocando…', async () => { await api('DELETE', `enlaces/${e.id}`); return 'Enlace revocado.'; })), 'peligro'))));
+    el('span', '', e.etiqueta || 'Enlace', el('small', '', `${e.copia ? 'Ver y copiar' : 'Solo ver'} · creado ${fecha(e.creado)} · ${e.caducado ? 'caducó' : e.caduca ? 'caduca' : 'no caduca'}${e.caduca ? ` ${fecha(e.caduca)}` : ''}`)),
+    boton('Revocar', () => confirmar('Revocar enlace', `«${e.etiqueta || 'Enlace'}» dejará de abrir el proyecto, también para quienes lo agregaron a su cuenta y para sus agentes.${e.copia ? ' Las copias que ya hicieron se conservan.' : ''} No se puede deshacer.`, 'Revocar', () => hacer('Revocando…', async () => { await api('DELETE', `enlaces/${e.id}`); return 'Enlace revocado.'; })), 'peligro'))));
   c.append(el('div', '', el('h3', '', 'Enlaces de solo lectura'), enlaces, boton('Crear enlace', () => dialogoEnlace(p), 'primario')));
   const notas = el('ul', 'lineas', ...p.notas.map((n, i) => el('li', '',
     el('span', '', n.texto, el('small', '', [n.hab, n.muro && `muro ${n.muro}`, n.porDefinir && 'acabado por definir'].filter(Boolean).join(' · '))),
     boton('Editar', () => dialogoNota(p, i)))));
   c.append(el('div', '', el('h3', '', 'Notas para quien construye'), notas, boton('Agregar nota', () => dialogoNota(p, -1))));
   c.append(el('div', 'fila',
-    boton('Reemplazar archivo', () => elegirArchivos('fProyecto', ([f]) => confirmar('Reemplazar proyecto', `El contenido de «${p.nombre}» se cambiará por el de «${f.name}». Los enlaces, las notas y las texturas se conservan.`, 'Reemplazar', () => hacer('Subiendo…', async () => { await api('PUT', `proyectos/${p.id}`, await comprimir(f)); return 'Proyecto reemplazado.'; })))),
+    boton('Ver', () => { location.href = `/ver?propio=${p.id}`; }),
+    boton('Descargar', () => { location.href = `/api/proyectos/${p.id}/archivo`; }),
+    boton('Historial', () => dialogoHistorial(p)),
+    boton('Reemplazar archivo', () => elegirArchivos('fProyecto', ([f]) => confirmar('Reemplazar proyecto', `El contenido de «${p.nombre}» se cambiará por el de «${f.name}». Los enlaces, las notas y las texturas se conservan, y la versión actual queda en el historial.`, 'Reemplazar', () => hacer('Subiendo…', async () => { await api('PUT', `proyectos/${p.id}`, await comprimir(f), vista(p)); return 'Proyecto reemplazado.'; })))),
     boton('Borrar proyecto', () => confirmar('Borrar proyecto', `«${p.nombre}» y sus enlaces se borrarán de la versión en línea. El archivo de tu equipo no se toca.`, 'Borrar', () => hacer('Borrando…', async () => { await api('DELETE', `proyectos/${p.id}`); return 'Proyecto borrado.'; })), 'peligro')));
   return c;
 }
@@ -139,16 +191,17 @@ const cerrar = (texto = 'Cancelar') => boton(texto, () => dialogo.close());
 function confirmar(titulo: string, texto: string, accion: string, f: () => unknown) {
   abrirDialogo(titulo, [el('p', '', texto)], [cerrar(), boton(accion, () => { dialogo.close(); void f(); }, accion === 'Reemplazar' ? 'primario' : 'peligro')]);
 }
-const campo = (texto: string, c: HTMLElement) => { c.id = `c${Math.random().toString(36).slice(2)}`; const l = el('label', '', texto); l.htmlFor = c.id; return el('div', '', l, c); };
 const enviar = (texto: string) => el('button', 'primario', texto);
 
 function dialogoEnlace(p: Proyecto) {
   const etiqueta = el('input'); etiqueta.maxLength = 60; etiqueta.placeholder = 'Por ejemplo: maestro';
   const dias = el('select', '', new Option('No caduca', ''), new Option('7 días', '7'), new Option('30 días', '30'), new Option('90 días', '90'), new Option('1 año', '365'));
+  const permite = el('select', '', new Option('Solo ver', ''), new Option('Ver y hacer una copia', '1')), copias = el('p', 'tenue', 'Quien entre con su cuenta podrá crear una copia propia y modificarla. Tu proyecto no cambia, pero las copias se conservan aunque revoques el enlace.');
+  copias.hidden = true; permite.onchange = () => { copias.hidden = !permite.value; };
   const mal = el('p', 'error');
-  abrirDialogo('Crear enlace', [campo('Para quién es', etiqueta), campo('Caducidad', dias), el('p', 'tenue', 'Quien tenga el enlace podrá ver el proyecto, sin precios ni presupuesto. Puedes revocarlo cuando quieras.'), mal], [cerrar(), enviar('Crear')], async () => {
+  abrirDialogo('Crear enlace', [campo('Para quién es', etiqueta), campo('Qué permite', permite), copias, campo('Caducidad', dias), el('p', 'tenue', 'Quien tenga el enlace podrá ver el proyecto, sin precios ni presupuesto. Puedes revocarlo cuando quieras.'), mal], [cerrar(), enviar('Crear')], async () => {
     try {
-      const { token } = await api('POST', `proyectos/${p.id}/enlaces`, JSON.stringify({ etiqueta: etiqueta.value, dias: dias.value ? Number(dias.value) : null }));
+      const { token } = await api('POST', `proyectos/${p.id}/enlaces`, JSON.stringify({ etiqueta: etiqueta.value, dias: dias.value ? Number(dias.value) : null, copia: !!permite.value }));
       await cargar();
       mostrarEnlace(p, `${location.origin}/ver#${token}`);
     } catch (e) { mal.textContent = (e as Error).message; }
@@ -156,12 +209,19 @@ function dialogoEnlace(p: Proyecto) {
 }
 function mostrarEnlace(p: Proyecto, url: string) {
   const i = el('input'); i.readOnly = true; i.value = url; i.onfocus = () => i.select();
-  const copiar = boton('Copiar', async () => {
-    try { await navigator.clipboard.writeText(url); } catch { i.select(); document.execCommand('copy'); }
-    copiar.textContent = 'Copiado';
-  }, 'primario');
+  const copiar = botonCopiar(i, 'primario');
   const compartir = typeof navigator.share === 'function' ? [boton('Compartir…', () => navigator.share({ title: p.nombre, url }).catch(() => {}))] : [];
   abrirDialogo('Enlace creado', [campo('Enlace de solo lectura', i), el('p', 'aviso', 'Cópialo ahora: por seguridad no se vuelve a mostrar. Si lo pierdes, revócalo y crea otro.')], [cerrar('Listo'), ...compartir, copiar]);
+}
+
+/** Versiones anteriores: restaurar también guarda la actual, así que se puede volver atrás. */
+async function dialogoHistorial(p: Proyecto) {
+  let versiones: { revision: number; motivo: string; reemplazada: string }[];
+  try { ({ versiones } = await api('GET', `proyectos/${p.id}/versiones`)); } catch (e) { decir((e as Error).message, true); return; }
+  const lista = el('ul', 'lineas', ...versiones.map((v) => el('li', '',
+    el('span', '', `Antes de: ${v.motivo || 'un cambio'}`, el('small', '', `Revisión ${v.revision} · ${fechaHora(v.reemplazada)}`)),
+    boton('Restaurar', () => { dialogo.close(); void hacer('Restaurando…', async () => { await api('POST', `proyectos/${p.id}/versiones`, JSON.stringify({ version: v.revision }), vista(p)); return `«${p.nombre}» volvió a la revisión ${v.revision}. La anterior quedó en el historial.`; }); }))));
+  abrirDialogo('Historial', [el('p', 'tenue', versiones.length ? 'Cada cambio tuyo o de un agente guarda la versión anterior. Se conservan las últimas 10 y la primera de cada día reciente.' : 'Todavía no hay versiones anteriores.'), lista], [cerrar('Cerrar')]);
 }
 
 async function dialogoNota(p: Proyecto, i: number) {
@@ -184,7 +244,7 @@ async function dialogoNota(p: Proyecto, i: number) {
   const ver = () => { cMuro.hidden = !hab.value; cPend.hidden = !muro.value; };
   hab.onchange = () => muros(''); muro.onchange = ver;
   muros(n?.muro ?? '');
-  const guardar = (notas: Nota[], fin: string) => { dialogo.close(); return hacer('Guardando…', async () => { await api('PUT', `proyectos/${p.id}/notas`, JSON.stringify({ notas })); return fin; }); };
+  const guardar = (notas: Nota[], fin: string) => { dialogo.close(); return hacer('Guardando…', async () => { await api('PUT', `proyectos/${p.id}/notas`, JSON.stringify({ notas }), vista(p)); return fin; }); };
   abrirDialogo(n ? 'Editar nota' : 'Agregar nota', [campo('Nota', texto), ...(salas.length ? [campo('Dónde', hab), cMuro, cPend] : []), mal],
     [...(n ? [boton('Quitar', () => guardar(p.notas.filter((_, k) => k !== i), 'Nota quitada.'), 'peligro')] : []), cerrar(), enviar('Guardar')], () => {
       const nueva: Nota = { texto: texto.value.trim(), ...(hab.value ? { hab: hab.value } : {}), ...(muro.value ? { muro: muro.value, porDefinir: pend.checked } : {}) };

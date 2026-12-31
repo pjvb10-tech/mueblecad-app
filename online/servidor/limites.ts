@@ -9,10 +9,21 @@ export interface Limites {
   cuerpo: number;
   /** El .mcad ya descomprimido (también frena los archivos comprimidos maliciosos). */
   mcad: number;
+  piezas: number;
   imagen: number;
-  /** Lo que se guarda de un proyecto: contenido, versión para visitantes y texturas. */
+  /** Lo que se guarda de un proyecto: contenido, versión para visitantes, texturas e historial. */
   porProyecto: number;
+  /** Total de una cuenta, salvo que tenga su propio tope en usuarios.tope_bytes. */
   porUsuario: number;
+  /** Total de quien instala la plataforma. */
+  porDueno: number;
+  /** Total de todas las cuentas. Deja margen en el 1 GB de Neon para índices y para su propio historial. */
+  global: number;
+  usuarios: number;
+  /** Historial: las últimas versiones, más la primera de cada uno de los últimos días, sin pasar del espacio. */
+  versiones: number;
+  diasVersiones: number;
+  historial: number;
   notas: number;
   textoNota: number;
   enlaces: number;
@@ -20,20 +31,46 @@ export interface Limites {
   intentos: number;
   ventanaIntentosMin: number;
   sesionDias: number;
+  /** Agentes. */
+  conexiones: number;
+  cuerpoMcp: number;
+  respuestaMcp: number;
+  mcpPorMinuto: number;
+  mcpPorMinutoUsuario: number;
+  mcpPorDiaUsuario: number;
+  registrosPorHora: number;
+  registrosPorDia: number;
+  altasPorDia: number;
 }
 
-/** Pensados para Neon gratuito (1 GB): un usuario usa como mucho una décima parte. */
+/** Pensados para lo gratuito de Neon: 1 GB, 5 GB de salida y 100 horas de cómputo al mes. */
 export const LIMITES: Limites = {
   proyectos: MAX_PROYECTOS_POR_USUARIO,
   cuerpo: 4 * MB,
   mcad: 24 * MB,
+  piezas: 10_000,
   imagen: 4 * MB,
   porProyecto: 15 * MB,
-  porUsuario: 100 * MB,
+  porUsuario: 25 * MB,
+  porDueno: 100 * MB,
+  global: 700 * MB,
+  usuarios: 30,
+  versiones: 10,
+  diasVersiones: 10,
+  historial: 5 * MB,
   notas: 30,
   textoNota: 200,
   enlaces: 20,
   intentos: 10,
   ventanaIntentosMin: 15,
   sesionDias: 30,
+  conexiones: 20,
+  cuerpoMcp: 2 * MB,
+  respuestaMcp: 80_000,
+  mcpPorMinuto: 60,
+  mcpPorMinutoUsuario: 100,
+  mcpPorDiaUsuario: 3000,
+  registrosPorHora: 30,
+  registrosPorDia: 500,
+  altasPorDia: 5,
 };

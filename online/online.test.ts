@@ -206,11 +206,12 @@ test('archivos no válidos y topes de tamaño', async () => {
 
   const p = await subir(c, mcad(conSecretos()));
   await c.pedir('PUT', `proyectos/${p.id}/catalogo`, { items: testCatalog() });
+  await bd.q('update usuarios set tope_bytes = null', []); // el tope de una cuenta cualquiera, no el de quien administra
   const usado = (await c.pedir('GET', 'proyectos')).j.proyectos[0].bytes as number;
   const grande = Buffer.concat([TINY_PNG, Buffer.alloc(5000)]);
-  app = crearApp(bd, { ...LIMITES, porProyecto: usado + 3000 });
+  app = crearApp(bd, { limites: { ...LIMITES, porProyecto: usado + 3000 } });
   assert.match((await c.pedir('PUT', `proyectos/${p.id}/texturas/trav.png`, grande)).j.error, /pasa de/);
-  app = crearApp(bd, { ...LIMITES, porUsuario: usado + 500 });
+  app = crearApp(bd, { limites: { ...LIMITES, porUsuario: usado + 500 } });
   const lleno = await c.pedir('POST', 'proyectos', llamado('otro'));
   assert.equal(lleno.estado, 413);
   assert.match(lleno.j.error, /No queda espacio/);

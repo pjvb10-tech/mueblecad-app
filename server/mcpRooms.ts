@@ -5,7 +5,7 @@ import { describeRoom, listOpenings, listRooms, roofInfo, setRoomName } from '..
 
 const room = z.string().regex(/^H\d{1,3}$/, 'Clave de habitación como H5');
 
-export function registerRoomTools(kit: Kit, store: Store) {
+export function registerRoomTools(kit: Kit, store: Pick<Store, 'readProject' | 'updateProject'>) {
   kit.read('list_rooms', 'Habitaciones del plano importado: clave H#, nombre, área (m²), caja (x0,z0,x1,z1 en mm) y si tienen acabado. Las claves dependen del plano importado. EN: list rooms of the imported floor plan.', {}, () => {
     const { project } = store.readProject();
     const rooms = listRooms(project);

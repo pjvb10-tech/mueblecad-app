@@ -12,6 +12,6 @@ export default defineConfig({
     modulePreload: { polyfill: false },
     assetsInlineLimit: 0, // la política de contenido no admite nada incrustado
     chunkSizeWarningLimit: 900,
-    rollupOptions: { input: ['index.html', 'ver.html'].map((f) => path.join(import.meta.dirname, 'web', f)) },
+    rollupOptions: { input: ['index.html', 'ver.html', 'autorizar.html', 'privacidad.html', 'condiciones.html'].map((f) => path.join(import.meta.dirname, 'web', f)) },
   },
 });

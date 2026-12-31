@@ -179,7 +179,7 @@ export function partRow(p: Part) {
 
 // ---------------------------------------------------------------- herramientas
 
-export function registerPartTools(kit: Kit, store: Store) {
+export function registerPartTools(kit: Kit, store: Pick<Store, 'readProject' | 'updateProject'>) {
   const edit = <T>(fn: (project: Project) => T): T => store.updateProject((project) => { project.hardware ??= defaultHardware(); return fn(project); });
   const view = () => { const { project } = store.readProject(); project.hardware ??= defaultHardware(); return project; };
 

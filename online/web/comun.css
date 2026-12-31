@@ -8,7 +8,7 @@ html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; font: 16px/1.45 system-ui, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
 button, select, input, textarea { font: inherit; color: inherit; }
 button, select, .boton { min-height: 44px; min-width: 44px; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; cursor: pointer; touch-action: manipulation; }
-input:not([type=checkbox]):not([type=file]), textarea { min-height: 44px; width: 100%; background: #fff; border: 1px solid #c8ced8; border-radius: 8px; padding: 9px 12px; }
+input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea { min-height: 44px; width: 100%; background: #fff; border: 1px solid #c8ced8; border-radius: 8px; padding: 9px 12px; }
 button.primario { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 button.peligro { color: var(--danger); }
 button:disabled { opacity: .5; cursor: default; }
@@ -17,5 +17,8 @@ button:disabled { opacity: .5; cursor: default; }
 .logo { font-weight: 700; font-size: 18px; } .logo span { color: var(--accent); }
 .tenue { color: var(--muted); }
 .aviso { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 10px 12px; }
-.error { color: var(--danger); }
+.error { color: var(--danger); } .error:empty { display: none; }
 h1, h2, h3, p { margin: 0; }
+/* botón de Google según su guía de marca: fondo blanco, borde #747775, texto #1F1F1F y logotipo a color de 18 px */
+button.google { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; background: #fff; border: 1px solid #747775; color: #1f1f1f; font: 500 14px/20px Roboto, Arial, sans-serif; padding: 0 12px; border-radius: 4px; }
+button.google:disabled { opacity: .45; }

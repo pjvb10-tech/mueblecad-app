@@ -87,5 +87,4 @@ export function registerMeshTools(kit: Kit, store: Store, dataDir: string) {
     (a) => edit((project) => importMeshInto(project, dataDir, a as ImportMeshArgs)));
 }
 
-/** Para get_project / list_parts: la malla se resume (sin volcar los datos de vértices). */
-export const meshSlim = <T extends { mesh?: Parameters<typeof meshSummary>[0] }>(p: T) => (p.mesh ? { ...p, mesh: meshSummary(p.mesh) } : p);
+export { meshSlim } from '../src/core/mesh';

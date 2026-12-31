@@ -11,24 +11,34 @@
   <link rel="stylesheet" href="./panel.css" />
 </head>
 <body>
-  <main id="entrada" hidden>
+  <main id="entrada" class="estrecha" hidden>
     <div class="logo">Mueble<span>CAD</span></div>
-    <form id="entrar">
-      <label for="clave">Clave de acceso</label>
-      <input id="clave" type="password" autocomplete="current-password" required />
-      <p id="errorEntrar" class="error" role="alert"></p>
-      <button class="primario">Entrar</button>
-    </form>
+    <h1>Tus proyectos en línea</h1>
+    <p class="tenue">Compártelos con quien construye y trabaja en ellos con tu asistente de IA.</p>
+    <div id="formulario"></div>
+    <p class="legal"><a href="/privacidad">Privacidad</a> · <a href="/condiciones">Condiciones</a></p>
   </main>
-  <main id="panel" hidden>
-    <header><div class="logo">Mueble<span>CAD</span></div><button id="salir">Salir</button></header>
-    <section class="resumen">
-      <div><h1 id="cuenta"></h1><p id="espacio" class="tenue"></p></div>
-      <button id="subir" class="primario">Subir proyecto</button>
-    </section>
-    <p id="mensaje" role="status" hidden></p>
-    <div id="lista"></div>
-  </main>
+  <div id="panel" hidden>
+    <header>
+      <div class="logo">Mueble<span>CAD</span></div>
+      <nav aria-label="Secciones"><a href="#proyectos">Proyectos</a><a href="#agentes">Agentes</a><a href="#cuenta">Cuenta</a></nav>
+    </header>
+    <main>
+      <p id="mensaje" role="status" hidden></p>
+      <section id="proyectos">
+        <div class="resumen">
+          <div><h1 id="cantidad"></h1><p id="espacio" class="tenue"></p></div>
+          <button id="subir" class="primario">Subir proyecto</button>
+        </div>
+        <div id="lista"></div>
+      </section>
+      <section id="compartidos" hidden><h2>Compartidos conmigo</h2><div id="compartidosCaja"></div></section>
+      <section id="agentes"><h2>Conectar agentes</h2><div id="agentesCaja" class="tarjeta"></div></section>
+      <section id="cuenta"><h2>Cuenta</h2><div id="cuentaCaja" class="tarjeta"></div></section>
+      <section id="admin" hidden><h2>Administración</h2><div id="adminCaja" class="tarjeta"></div></section>
+      <p class="legal"><a href="/privacidad">Privacidad</a> · <a href="/condiciones">Condiciones</a></p>
+    </main>
+  </div>
   <input id="fProyecto" type="file" accept=".mcad,.json,application/json" hidden />
   <input id="fTexturas" type="file" accept=".json,.png,.jpg,.jpeg,.webp" multiple hidden />
   <dialog id="dialogo"></dialog>

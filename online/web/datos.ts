@@ -4,7 +4,7 @@ import { rectsArea, roomFloorRects, type FloorRect } from '../../src/core/floor'
 import { openingIds, wallAt } from '../../src/core/ids';
 import { boundsOf } from '../../src/core/solids';
 import { fmtMm } from '../../src/core/units';
-import type { FloorPlan, Part, PlanOpening, PlanRoom, Project, Vec3 } from '../../src/core/types';
+import type { FloorPlan, Part, PlanOpening, PlanRoom, Vec3 } from '../../src/core/types';
 
 /** Lecturas del proyecto recibido que comparten el 3D, los planos y las listas. Sin DOM: se prueban solas. */
 
@@ -18,11 +18,7 @@ export const mm = (n: number) => fmtMm(Math.round(n));
 export const m2 = (n: number) => `${n.toLocaleString('es', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m²`;
 export const nombreHab = (h: Habitacion) => (h.sala.name ? `${h.sala.id} · ${h.sala.name}` : h.sala.id);
 
-/** El visor de escritorio trabaja con un Project completo: lo que no se publica va vacío. */
-export const comoProyecto = (p: Publico): Project => ({
-  name: p.nombre, kerf: 0, parts: p.piezas, room: p.espacio, plan: p.plano, finishes: p.acabados,
-  materials: p.materiales.map((m) => ({ ...m, sheetW: 0, sheetH: 0 })),
-});
+export { comoProyecto } from '../publico';
 
 /** El valor de la lista más próximo a `v` si está a 6 mm o menos; si no, `v`. */
 const cerca = (v: number, lista: number[]) => {

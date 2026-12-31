@@ -8,6 +8,7 @@ import { construir } from './construir';
 import { envolverPglite } from './servidor/bd';
 import { crearSesion, nuevaClave } from './servidor/dueno';
 import { servir } from './servidor/local';
+import { opcionesDeEntorno } from './servidor/opciones';
 import { migrar } from './servidor/migrar';
 
 /**
@@ -31,7 +32,7 @@ const DUENO = 'dueño';
 let [dueno] = await bd.q('select id from usuarios where nombre = $1', [DUENO]);
 const clave = !dueno || op['nueva-clave'] ? await nuevaClave(bd.q, DUENO) : null;
 dueno ??= (await bd.q('select id from usuarios where nombre = $1', [DUENO]))[0];
-const { url, cerrar } = await servir(path.resolve(import.meta.dirname, '..', '.vercel', 'output'), bd, Number(op.puerto ?? 5180));
+const { url, cerrar } = await servir(path.resolve(import.meta.dirname, '..', '.vercel', 'output'), bd, Number(op.puerto ?? 5180), opcionesDeEntorno());
 
 console.log(`\nPanel:  ${url}/`);
 console.log(clave ? `Clave:  ${clave}\n        Guárdala: no se vuelve a mostrar (si la pierdes, usa --nueva-clave).` : 'Clave:  la que ya tienes (si la perdiste, usa --nueva-clave).');

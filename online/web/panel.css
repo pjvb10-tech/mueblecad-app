@@ -1,13 +1,33 @@
 main { max-width: 760px; margin: 0 auto; padding: 0 16px 48px; }
-#entrada { min-height: 100dvh; display: grid; align-content: center; gap: 20px; max-width: 380px; }
-#entrada .logo { font-size: 24px; } form { display: grid; gap: 8px; } label { font-weight: 600; } form .primario { margin-top: 4px; }
-#panel > header { display: flex; justify-content: space-between; align-items: center; padding: 14px 0; }
-.resumen { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin: 8px 0 20px; } h1 { font-size: 24px; }
-#mensaje { border-radius: 8px; padding: 12px 14px; margin-bottom: 16px; background: var(--accent-soft); } #mensaje.mal { background: #fde8e8; color: #9b1c1c; }
-.proyecto { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; display: grid; gap: 14px; }
-.proyecto h2 { font-size: 18px; overflow-wrap: anywhere; } .proyecto h3 { font-size: 15px; margin-bottom: 4px; }
-.fila { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .proyecto .aviso { display: grid; gap: 8px; justify-items: start; }
+.estrecha { min-height: 100dvh; display: grid; align-content: center; gap: 14px; max-width: 420px; padding-block: 32px; }
+.estrecha .logo { font-size: 22px; margin-bottom: 6px; } .estrecha section, #formulario { display: grid; gap: 14px; }
+#entrada[hidden], .estrecha section[hidden] { display: none !important; }
+h1 { font-size: 24px; line-height: 1.25; } h2 { font-size: 20px; } h3 { font-size: 15px; } a { color: #1d4ed8; }
+form { display: grid; gap: 8px; } label, legend { font-weight: 600; } form > button { margin-top: 4px; } .campo { display: grid; gap: 6px; } .centrado { text-align: center; }
+details > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--muted); } details[open] > summary { margin-bottom: 4px; }
+summary::before { content: '›'; display: inline-block; width: 18px; font-size: 20px; } details[open] > summary::before { transform: rotate(90deg) translateX(2px); } summary::-webkit-details-marker { display: none; }
+button.texto { border: 0; background: none; color: #1d4ed8; padding: 8px 0; }
+
+#panel > header { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 12px; padding: 4px max(16px, calc(50vw - 364px)); background: var(--panel); border-bottom: 1px solid var(--line); }
+nav { display: flex; margin-inline: -10px; } nav a { min-height: 44px; display: flex; align-items: center; padding: 0 10px; text-decoration: none; color: var(--text); } @media (hover: hover) { nav a:hover { color: var(--accent); } }
+#panel section { scroll-margin-top: 60px; padding-top: 24px; } #panel section > h2 { margin-bottom: 12px; }
+.resumen { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; }
+#mensaje { border-radius: 8px; padding: 12px 14px; margin-top: 16px; background: var(--accent-soft); } #mensaje.mal { background: #fde8e8; color: #9b1c1c; }
+.tarjeta { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; display: grid; gap: 14px; }
+.tarjeta h2 { font-size: 18px; overflow-wrap: anywhere; } .tarjeta h3 { margin-bottom: 4px; }
+.fila { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .tarjeta .aviso { display: grid; gap: 8px; justify-items: start; }
 .lineas { list-style: none; margin: 0 0 8px; padding: 0; } .lineas li { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .lineas small { display: block; color: var(--muted); } .lineas button { flex: none; }
+.copiable { display: flex; gap: 8px; align-items: end; } .copiable .campo { flex: 1; min-width: 0; }
+.pestanas { display: flex; gap: 6px; overflow-x: auto; margin-inline: -4px; padding: 4px; } .pestanas button { flex: 1 0 auto; } .pestanas [aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); color: #1d4ed8; font-weight: 600; }
+.guia ol { margin: 0 0 10px; padding-left: 22px; display: grid; gap: 6px; } .guia li::marker { font-weight: 600; color: var(--muted); }
+
+.cuenta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 10px; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 2px 4px 2px 12px; overflow-wrap: anywhere; }
+fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; } legend { margin-bottom: 8px; padding: 0; }
+.opcion { display: flex; gap: 12px; align-items: start; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px; cursor: pointer; font-weight: 400; } .opcion:has(:checked) { border-color: var(--accent); background: var(--accent-soft); } .opcion input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--accent); flex: none; } .opcion small { display: block; color: var(--muted); font-size: 14px; }
+.acciones { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; } .estrecha .acciones button { flex: 1; }
+
 dialog { border: 0; border-radius: 14px; padding: 20px; width: 460px; max-width: calc(100vw - 24px); box-shadow: 0 20px 50px rgba(15,23,42,.3); } dialog::backdrop { background: rgba(15,23,42,.45); }
-dialog h2 { font-size: 18px; } dialog form { gap: 14px; } dialog form > div { display: grid; gap: 6px; } dialog select { width: 100%; }
-dialog .acciones { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; } .marcar { display: flex; gap: 10px; align-items: center; min-height: 44px; font-weight: 400; } .marcar input { width: 22px; height: 22px; flex: none; }
+dialog h2 { font-size: 18px; } dialog form { gap: 14px; } dialog select { width: 100%; } dialog .lineas { max-height: 50vh; overflow: auto; }
+.marcar { display: flex; gap: 10px; align-items: center; min-height: 44px; font-weight: 400; } .marcar input { width: 22px; height: 22px; flex: none; }
+.legal { font-size: 14px; color: var(--muted); margin-top: 8px; } .legal a { display: inline-flex; min-height: 44px; align-items: center; }
+.texto-legal { max-width: 680px; padding-block: 24px 64px; } .texto-legal h1 { margin: 20px 0 4px; } .texto-legal h2 { margin: 24px 0 8px; } .texto-legal p, .texto-legal ul { margin: 0 0 10px; } .texto-legal ul { padding-left: 22px; } .texto-legal li { margin-bottom: 6px; } .texto-legal .logo { display: inline-flex; min-height: 44px; align-items: center; color: inherit; text-decoration: none; }
