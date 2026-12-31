@@ -15,7 +15,7 @@ export interface Opciones {
   url?: string;
   google?: Google;
   registro: 'abierto' | 'lista';
-  /** Correos que pueden entrar con Google cuando el registro es por lista. En minúsculas. */
+  /** Correos que pueden crear cuenta con Google cuando el registro es por lista, además de los invitados desde el panel. En minúsculas. */
   correos: string[];
   /** Dónde escribir a quien administra la plataforma; sin él, las páginas legales enlazan al repositorio. */
   contacto?: string;

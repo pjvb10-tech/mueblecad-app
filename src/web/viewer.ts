@@ -73,7 +73,7 @@ export class Viewer {
   private flashGroup = new THREE.Group();
   /** Líneas de los dibujos 2D visibles, ya en el mundo (las pone drawingUi.ts). */
   private drawingGroup = new THREE.Group();
-  private flashes: { obj: THREE.Group; t0: number; ms: number }[] = [];
+  private flashes: { obj: THREE.Group; t0: number; ms: number; still: boolean }[] = [];
   private raycaster = new THREE.Raycaster();
   private box = new THREE.Box3();
   private selBox = new THREE.Box3();
@@ -175,6 +175,7 @@ export class Viewer {
     this.opts.readOnly.nextFrame(() => {
       this.pendingFrame = false;
       this.controls.update();
+      this.tickFlashes();
       // plano cercano según la distancia: de lejos, 10 mm no dejan precisión de profundidad para separar el piso de sus líneas
       const near = Math.min(500, Math.max(10, this.camera.position.distanceTo(this.controls.target) / 60));
       if (Math.abs(near - this.camera.near) > this.camera.near * 0.05) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
@@ -182,6 +183,7 @@ export class Viewer {
       this.updateGrid();
       this.renderer.render(this.scene, this.camera);
       this.placeLabels();
+      if (this.flashes.some((f) => !f.still)) this.invalidate(); // el pulso necesita fotogramas seguidos mientras dura
     });
   }
 
@@ -198,8 +200,8 @@ export class Viewer {
     }
   }
 
-  /** Resalta piezas por unos segundos (cambios del agente). */
-  flash(items: FlashItem[], ms = 6000) {
+  /** Resalta piezas por unos segundos (cambios del agente). `still`: sin pulso ni desvanecido (prefers-reduced-motion). */
+  flash(items: FlashItem[], ms = 6000, still = false) {
     this.tickFlashes(); // con la ventana oculta no hay fotogramas que retiren los anteriores: que no se acumulen
     const now = performance.now();
     for (const it of items) {
@@ -213,8 +215,11 @@ export class Viewer {
       obj.traverse((o) => { o.renderOrder = 999; });
       obj.position.set((it.min[0] + it.max[0]) / 2, (it.min[1] + it.max[1]) / 2, (it.min[2] + it.max[2]) / 2);
       this.flashGroup.add(obj);
-      this.flashes.push({ obj, t0: now, ms });
+      this.flashes.push({ obj, t0: now, ms, still });
     }
+    if (!items.length) return;
+    this.invalidate();
+    if (still && this.opts.readOnly) setTimeout(() => this.invalidate(), ms + 30); // nadie más pediría el fotograma que lo retira
   }
 
   private tickFlashes() {
@@ -227,7 +232,7 @@ export class Viewer {
         f.obj.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } });
         return false;
       }
-      const a = k < 0.6 ? 0.65 + 0.35 * Math.sin(now / 90) : 1 - (k - 0.6) / 0.4;
+      const a = f.still ? 0.8 : k < 0.6 ? 0.65 + 0.35 * Math.sin(now / 90) : 1 - (k - 0.6) / 0.4;
       f.obj.traverse((o) => {
         if (o instanceof THREE.Mesh) (o.material as THREE.MeshBasicMaterial).opacity = 0.5 * a;
         else if (o instanceof THREE.LineSegments) (o.material as THREE.LineBasicMaterial).opacity = Math.min(1, a);
@@ -437,6 +442,7 @@ export class Viewer {
   private updateDims() {
     for (const c of [...this.dimGroup.children]) {
       (c as THREE.LineSegments).geometry.dispose();
+      ((c as THREE.LineSegments).material as THREE.Material).dispose();
       this.dimGroup.remove(c);
     }
     this.labels.filter((l) => l.el.classList.contains('dim')).forEach((l) => l.el.remove());
@@ -468,6 +474,13 @@ export class Viewer {
     this.camera.aspect = p.clientWidth / Math.max(1, p.clientHeight);
     this.camera.updateProjectionMatrix();
     this.invalidate();
+  }
+
+  /** Suelta las texturas de colores y fotos que ningún material usa ya: un agente puede cambiarlos muchas veces con el visor abierto. */
+  private pruneTextures(project: Project) {
+    if (this.textures.size < 24) return;
+    const used = new Set(project.materials.flatMap((m) => [m.color, m.texture]));
+    for (const [k, t] of this.textures) if (!used.has(k)) { t.dispose(); this.textures.delete(k); }
   }
 
   /** Foto de un material (data URL); se carga una sola vez. */
@@ -503,9 +516,12 @@ export class Viewer {
 
   private disposeChildren(g: THREE.Object3D) {
     for (const child of [...g.children]) {
-      const m = child as THREE.Mesh;
-      if (!m.geometry?.userData.shared) m.geometry?.dispose(); // las de sólidos son compartidas (solidCache)
-      if (m.material) (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => x.dispose());
+      // también lo que cuelga dentro (las aristas de cada pieza, los muros agrupados): si no, queda en la GPU tras cada cambio
+      child.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.geometry?.userData.shared) m.geometry?.dispose(); // las de sólidos son compartidas (solidCache)
+        if (m.material) (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => x.dispose());
+      });
       g.remove(child);
     }
   }
@@ -666,7 +682,9 @@ export class Viewer {
     // sin muebles todavía, encuadra el espacio importado
     if (this.box.isEmpty() && project.room) this.box.set(new THREE.Vector3(0, 0, 0), new THREE.Vector3(project.room.width, project.room.height, project.room.depth));
     this.updateDims();
-    if (!this.fitted && !this.box.isEmpty()) {
+    this.pruneTextures(project);
+    // en solo lectura encuadra quien usa el visor: un proyecto que recibe su primera pieza no debe mover la cámara por su cuenta
+    if (!this.fitted && !this.opts.readOnly && !this.box.isEmpty()) {
       this.view('persp');
       this.fitted = true;
     }

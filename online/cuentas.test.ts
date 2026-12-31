@@ -34,7 +34,7 @@ test('entrar con Google crea la cuenta una sola vez y la reconoce por sub, aunqu
   assert.equal(await usuarios(), 1);
 });
 
-test('registro por lista: vacía no entra nadie; quitar un correo corta la entrada; abierto entra cualquiera verificado', async () => {
+test('registro por lista: vacía no crea nadie; quien ya tiene cuenta sigue entrando; abierto entra cualquiera verificado', async () => {
   con({ correos: [] });
   const n = nav();
   await n.google(g, ANA);
@@ -46,7 +46,8 @@ test('registro por lista: vacía no entra nadie; quitar un correo corta la entra
   con({ correos: ['beto@ejemplo.test'] });
   const m = nav();
   await m.google(g, ANA);
-  assert.match(m.aviso, /registro está cerrado/);
+  assert.ok((await m.sesion()).cuenta, 'la lista decide quién crea una cuenta, no quién entra a la suya');
+  assert.equal(await usuarios(), 1);
   con({ registro: 'abierto', correos: [] });
   await m.google(g, { sub: '77', email: 'quien.sea@ejemplo.test' });
   assert.ok((await m.sesion()).cuenta);
@@ -180,7 +181,7 @@ test('borrar la cuenta: pide confirmación y se lleva todo, sin tocar lo de los 
 test('administración: solo quien tiene la marca; ve cuentas y espacio, no proyectos; suspender corta entrada, agentes y enlaces y se deshace', async () => {
   const d = await nav().entrarConClave(bd, 'dueño'), n = nav();
   await n.google(g, ANA);
-  assert.equal((await n.pedir('GET', '/api/admin')).estado, 404);
+  assert.equal((await n.pedir('GET', '/api/admin')).estado, 403);
   const p = await n.subir({ ...defaultProject(), name: 'Muy privado' }), a = await conectar(n);
   const { token } = (await n.pedir('POST', `/api/proyectos/${p.id}/enlaces`, { dias: null })).j;
   const r = await d.pedir('GET', '/api/admin');
@@ -188,7 +189,7 @@ test('administración: solo quien tiene la marca; ve cuentas y espacio, no proye
   assert.deepEqual(r.j.cuentas.map((c: any) => [c.nombre, c.proyectos, c.admin]), [['dueño', 0, true], ['Ana@ejemplo.test', 1, false]]);
   assert.ok(r.j.bytes > 0);
   const [yo, ana] = r.j.cuentas, estados = async () => [(await n.pedir('GET', '/api/proyectos')).estado, (await llamarMcp(s.url, a.acceso, 'tools/list')).estado, (await nav().pedir('GET', '/api/ver', undefined, { 'x-enlace': token })).estado];
-  assert.equal((await n.pedir('PUT', `/api/admin/${yo.id}`, { suspender: true })).estado, 404);
+  assert.equal((await n.pedir('PUT', `/api/admin/${yo.id}`, { suspender: true })).estado, 403);
   assert.equal((await d.pedir('PUT', `/api/admin/${yo.id}`, { suspender: true })).estado, 404, 'no se suspende a quien administra');
   assert.deepEqual(await estados(), [200, 200, 200]);
   assert.equal((await d.pedir('PUT', `/api/admin/${ana.id}`, { suspender: true })).estado, 200);

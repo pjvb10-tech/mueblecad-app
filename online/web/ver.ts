@@ -1,10 +1,12 @@
 import type { Publico } from '../publico';
 import { nombreAcabado } from '../publico';
-import { Viewer } from '../../src/web/viewer';
-import { isRotated, partBounds } from '../../src/core/solids';
-import type { Vec3 } from '../../src/core/types';
+import { Viewer, type FlashItem } from '../../src/web/viewer';
+import { boundsOf, isRotated, partBounds } from '../../src/core/solids';
+import type { Part, Vec3 } from '../../src/core/types';
 import { comoProyecto, leerCasa, m2, materialesDe, medidas, medidasMueble, mm, murosPorDefinir, nombreHab, notasUbicadas, tipoVano, vanosDeHabitacion, type Casa, type Mueble, type NotaUbicada } from './datos';
+import { comparar, hayCambios, resumir, type Cambios } from './cambios';
 import { botonGoogle } from './entrada';
+import { atender, EnVivo, type Estado } from './envivo';
 import { Lienzo } from './lienzo';
 import { alzado, murosConAlzado, plantaGeneral, plantaHabitacion, vistasMueble, type Plano } from './planos';
 
@@ -30,9 +32,12 @@ const deCuenta = (() => {
   if (id.test(p.get('propio') ?? '')) return `/api/proyectos/${p.get('propio')}/ver`;
   return id.test(p.get('compartido') ?? '') ? `/api/compartidos/${p.get('compartido')}/ver` : null;
 })();
-const pedir = (huella = '') => (deCuenta
-  ? fetch(deCuenta + (huella && `/${huella}`), { cache: 'no-cache' })
-  : fetch(huella ? `/api/ver/texturas/${huella}` : '/api/ver', { headers: { 'x-enlace': token() }, credentials: 'omit', cache: 'no-cache' }));
+const pedir = (huella = '', mas: { tengo?: string; signal?: AbortSignal } = {}) => {
+  const headers = { ...(mas.tengo ? { 'if-none-match': mas.tengo } : {}) }, { signal } = mas;
+  return deCuenta
+    ? fetch(deCuenta + (huella && `/${huella}`), { headers, cache: 'no-cache', signal })
+    : fetch(huella ? `/api/ver/texturas/${huella}` : '/api/ver', { headers: { ...headers, 'x-enlace': token() }, credentials: 'omit', cache: 'no-cache', signal });
+};
 
 let clave = '';
 async function abrir() {
@@ -44,7 +49,8 @@ async function abrir() {
     if (r?.status === 401) { location.replace('/'); return; }
     if (!r || r.status === 404) { $('esperaTexto').textContent = 'Este enlace no está disponible. Pide uno nuevo a quien te lo envió.'; return; }
     if (!r.ok) throw new Error();
-    iniciar(await r.json() as Publico);
+    const aplicar = iniciar(await r.json() as Publico);
+    seguir(r.headers.get('etag') ?? '', aplicar);
     $('miAgente').textContent = deCuenta ? 'Volver al panel' : 'Usar mi agente';
     $('miAgente').onclick = deCuenta ? () => { location.href = '/'; } : () => void ofrecerCuenta(r.headers.get('x-copia') === '1');
   } catch {
@@ -66,6 +72,28 @@ const imagen = async (huella: string): Promise<HTMLImageElement | null> => {
     return img;
   } catch { return null; }
 };
+
+// --- en vivo ------------------------------------------------------------------------------------------
+
+let ocultarAviso = 0;
+/** Aviso breve sobre el contenido; `fijo` se queda. */
+function avisar(texto: string, fijo = false) {
+  clearTimeout(ocultarAviso);
+  $('novedad').textContent = texto; $('novedad').classList.toggle('fija', fijo); $('novedad').hidden = !texto;
+  if (!fijo) ocultarAviso = window.setTimeout(() => { $('novedad').hidden = true; }, 6000);
+}
+const ROTULO: Record<Estado, string> = { vivo: 'En vivo', oculta: 'En vivo', error: 'Reconectando…', pausa: 'En pausa · Reanudar', fin: 'Sin actualizar' };
+/** Muestra los cambios a medida que se guardan. Lo que ya se cargó sigue en pantalla aunque se pierda el acceso. */
+function seguir(huella: string, aplicar: (p: Publico, agente: boolean) => void) {
+  const b = $<HTMLButtonElement>('vivo');
+  const alEstado = (e: Estado, motivo?: number) => {
+    b.hidden = false; b.textContent = ROTULO[e]; b.className = e; b.disabled = e !== 'pausa' && e !== 'error';
+    b.title = e === 'pausa' ? 'Se detuvo tras un rato sin cambios. Toca cualquier parte para seguir.' : e === 'vivo' ? 'Los cambios aparecen solos' : '';
+    if (e === 'fin') avisar(motivo === 401 ? 'Tu sesión se cerró. Entra otra vez desde el panel para seguir viendo los cambios.' : deCuenta?.startsWith('/api/proyectos') ? 'Este proyecto ya no está en tu cuenta. Lo que ves es lo último que se cargó.' : 'Este enlace dejó de estar disponible. Lo que ves es lo último que se cargó.', true);
+  };
+  // el botón no necesita su propia acción: cualquier toque en la página reanuda
+  atender(new EnVivo<Publico>(huella, { pedir: (tengo, signal) => pedir('', { tengo, signal }), aplicar: (p, r) => aplicar(p, r.headers.get('x-cambio') === 'agente'), alEstado }));
+}
 
 /** Ofrece llevar este proyecto a la cuenta de quien mira. El visor no sabe ni muestra nada de quien lo compartió. */
 async function ofrecerCuenta(copia: boolean) {
@@ -98,12 +126,19 @@ async function ofrecerCuenta(copia: boolean) {
 
 type Pestana = 'd3' | 'planos' | 'muebles';
 
+/** Cuánto dura el resaltado de lo que cambió. */
+const DESTACADO = 4000;
+
+/** Arma la aplicación y devuelve cómo aplicarle una versión más nueva. */
 function iniciar(pub: Publico) {
   $('espera').hidden = true; $('app').hidden = false;
-  const casa: Casa = leerCasa(pub), notas = notasUbicadas(casa), proyecto = comoProyecto(pub);
-  document.title = pub.nombre;
-  $('nombre').textContent = pub.nombre;
-  $('fecha').textContent = `Actualizado ${new Date(pub.actualizado).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  let casa: Casa = leerCasa(pub), notas = notasUbicadas(casa), proyecto = comoProyecto(pub);
+  function pintarTitulo() {
+    document.title = pub.nombre;
+    $('nombre').textContent = pub.nombre;
+    $('fecha').textContent = `Actualizado ${new Date(pub.actualizado).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  }
+  pintarTitulo();
 
   let pestana: Pestana = 'd3', sala = '', elegido: string | null = null, hoja = 0;
   const hab = () => casa.habitaciones.find((h) => h.sala.id === sala);
@@ -113,17 +148,16 @@ function iniciar(pub: Publico) {
   if (!tactil) $('ayuda3d').textContent = 'Arrastra para girar, usa la rueda para acercar y el botón derecho para desplazar. Haz clic en un mueble para ver sus medidas.';
   const visor = new Viewer($<HTMLCanvasElement>('lienzo3d'), { readOnly: { nextFrame: (f) => { requestAnimationFrame(f); } }, maxPixelRatio: tactil ? 1.75 : 2, shadowSize: tactil ? 1024 : 2048, loadImage: imagen });
   visor.setGrid(!casa.plan);
-  const capas: Record<string, { texto: string; ver: boolean; si: boolean }> = {
-    muros: { texto: 'Muros', ver: true, si: !!casa.plan },
-    techo: { texto: 'Techo', ver: false, si: !!casa.plan?.roof },
-    acabados: { texto: 'Pisos y revestimientos', ver: true, si: !!Object.keys(pub.acabados).length },
-    nombres: { texto: 'Nombres', ver: true, si: !!casa.plan },
-    claves: { texto: 'Claves de muros y vanos', ver: false, si: !!casa.plan },
-    espacio: { texto: 'Espacio', ver: true, si: !casa.plan && !!pub.espacio },
+  const capas: Record<string, { texto: string; ver: boolean; si: () => boolean }> = {
+    muros: { texto: 'Muros', ver: true, si: () => !!casa.plan },
+    techo: { texto: 'Techo', ver: false, si: () => !!casa.plan?.roof },
+    acabados: { texto: 'Pisos y revestimientos', ver: true, si: () => !!Object.keys(pub.acabados).length },
+    nombres: { texto: 'Nombres', ver: true, si: () => !!casa.plan },
+    claves: { texto: 'Claves de muros y vanos', ver: false, si: () => !!casa.plan },
+    espacio: { texto: 'Espacio', ver: true, si: () => !casa.plan && !!pub.espacio },
   };
-  const nombresCapa = [...new Set(pub.piezas.map((p) => p.layer!))].sort((a, b) => a.localeCompare(b, 'es'));
   const ocultas = new Set<string>();
-  const rotulos = rotulosNotas(casa, notas);
+  let rotulos = rotulosNotas(casa, notas), tocado = false;
 
   function pintar3d() {
     $('d3').classList.toggle('claves', capas.claves.ver);
@@ -178,7 +212,7 @@ function iniciar(pub: Publico) {
   visor.onPick = (id) => { const p = pub.piezas.find((q) => q.id === id); if (p) elegir(p.group === elegido ? null : p.group!); };
   $('encuadrar').onclick = () => encuadre();
   $('arriba').onclick = () => encuadre(true);
-  $('lienzo3d').addEventListener('pointerdown', () => { $('ayuda3d').hidden = true; }, { once: true });
+  $('lienzo3d').addEventListener('pointerdown', () => { $('ayuda3d').hidden = true; tocado = true; }, { once: true });
 
   // --- capas ---
   const caja = (texto: string, ver: boolean, cambiar: (v: boolean) => void) => {
@@ -186,9 +220,17 @@ function iniciar(pub: Publico) {
     i.onchange = () => { cambiar(i.checked); pintar3d(); };
     return el('label', '', i, texto);
   };
-  $('capas').append(
-    ...Object.values(capas).filter((c) => c.si).map((c) => caja(c.texto, c.ver, (v) => { c.ver = v; })),
-    ...nombresCapa.map((n) => caja(n === 'Referencia' ? 'Equipos y decoración' : `Muebles: ${n.toLowerCase()}`, true, (v) => { if (v) ocultas.delete(n); else ocultas.add(n); })));
+  let capasPintadas = '';
+  function pintarCapas() {
+    const fijas = Object.values(capas).filter((c) => c.si()), nombres = [...new Set(pub.piezas.map((p) => p.layer!))].sort((a, b) => a.localeCompare(b, 'es'));
+    const lista = JSON.stringify([fijas.map((c) => c.texto), nombres]);
+    if (lista === capasPintadas) return; // un cambio que no agrega ni quita capas no toca la lista, que puede estar abierta
+    capasPintadas = lista;
+    $('capas').replaceChildren(
+      ...fijas.map((c) => caja(c.texto, c.ver, (v) => { c.ver = v; })),
+      ...nombres.map((n) => caja(n === 'Referencia' ? 'Equipos y decoración' : `Muebles: ${n.toLowerCase()}`, !ocultas.has(n), (v) => { if (v) ocultas.delete(n); else ocultas.add(n); })));
+  }
+  pintarCapas();
   const abrirCapas = (v: boolean) => { $('capas').hidden = !v; $('capasBtn').setAttribute('aria-expanded', String(v)); };
   $('capasBtn').onclick = () => abrirCapas($('capas').hidden);
   document.addEventListener('pointerdown', (e) => { if (!(e.target as Element).closest('.barra')) abrirCapas(false); });
@@ -212,7 +254,8 @@ function iniciar(pub: Publico) {
       ...murosConAlzado(casa, h).map(({ cara, lado }) => ({ nombre: `Muro ${lado}`, hacer: (e: number) => alzado(casa, h, cara, lado, notas, e), w: cara.a1 - cara.a0, h: casa.plan!.panelH ?? 2440 })),
     ];
   }
-  function pintarPlano() {
+  /** `conservar`: la misma hoja con cambios, sin perder el zoom. */
+  function pintarPlano(conservar = false) {
     const lista = hojas();
     hoja = Math.min(hoja, Math.max(0, lista.length - 1));
     $('hojas').replaceChildren(...(lista.length > 1 ? lista.map((x, i) => {
@@ -226,7 +269,7 @@ function iniciar(pub: Publico) {
     const x = lista[hoja];
     let p = x.hacer(lienzo.escalaPara(x.w, x.h) * 1.3);
     p = x.hacer(lienzo.escalaPara(p.caja.w, p.caja.h));
-    lienzo.mostrar(p);
+    lienzo.mostrar(p, conservar);
     lienzo.marcar(elegido);
     pintarDetalle();
   }
@@ -265,6 +308,7 @@ function iniciar(pub: Publico) {
       cont.append(el('h2', '', titulo), el('ul', '', ...l.map((m) => {
         const q = medidasMueble(m), b = el('button', '', m.corto, el('small', '', `${mm(q.ancho)} × ${mm(q.alto)} × ${mm(q.fondo)} mm`));
         b.onclick = () => elegir(m.nombre);
+        b.dataset.mueble = m.nombre;
         return el('li', '', b);
       })));
     };
@@ -279,8 +323,13 @@ function iniciar(pub: Publico) {
   function elegir(nombre: string | null) {
     if (elegido === nombre) return;
     elegido = nombre;
-    const m = casa.muebles.find((x) => x.nombre === nombre);
     if (pestana === 'd3') pintar3d(); else if (pestana === 'planos') lienzo.marcar(nombre);
+    pintarFicha();
+    $('ficha').scrollTop = 0;
+    if (nombre && pestana === 'planos') lienzo.asomar(nombre, tapado('plano'));
+  }
+  function pintarFicha() {
+    const m = casa.muebles.find((x) => x.nombre === elegido);
     $('ficha').hidden = !m;
     if (!m) return;
     const q = medidasMueble(m), h = casa.habitaciones.find((x) => x.sala.id === m.hab);
@@ -293,8 +342,6 @@ function iniciar(pub: Publico) {
     acciones.append(ir('Ver en 3D', () => { cambiar('d3'); encuadre(); }));
     if (h) acciones.append(ir('Ver en plano', () => { ponerSala(h.sala.id, false); hoja = 0; cambiar('planos'); requestAnimationFrame(() => lienzo.enfocar(m.nombre, tapado('plano'))); }));
     $('ficha').replaceChildren(el('div', 'cabeza', el('h2', '', m.corto), cerrar), ...datos, acciones, piezas);
-    $('ficha').scrollTop = 0;
-    if (pestana === 'planos') lienzo.asomar(m.nombre, tapado('plano'));
   }
 
   // --- navegación ---
@@ -315,11 +362,81 @@ function iniciar(pub: Publico) {
     if (pestana === 'd3') { pintar3d(); encuadre(); } else if (pestana === 'planos') pintarPlano(); else pintarMuebles();
   }
   document.querySelectorAll<HTMLElement>('nav button').forEach((b) => { b.onclick = () => { elegir(null); cambiar(b.dataset.tab as Pestana); }; });
-  $('salaCaja').hidden = !casa.plan;
-  $('sala').append(new Option('Toda la casa', ''), ...casa.habitaciones.map((h) => new Option(nombreHab(h), h.sala.id)));
+  let salasPintadas = '';
+  function pintarSalas() {
+    $('salaCaja').hidden = !casa.plan;
+    const lista = JSON.stringify(casa.habitaciones.map((h) => nombreHab(h)));
+    if (lista === salasPintadas) return;
+    salasPintadas = lista;
+    $('sala').replaceChildren(new Option('Toda la casa', ''), ...casa.habitaciones.map((h) => new Option(nombreHab(h), h.sala.id)));
+    $<HTMLSelectElement>('sala').value = sala;
+  }
+  pintarSalas();
   $('sala').onchange = () => ponerSala($<HTMLSelectElement>('sala').value);
   cambiar('d3');
   requestAnimationFrame(() => encuadre());
+
+  // --- en vivo ---
+  /** Señala por un momento lo que cambió, sin mover la cámara ni el plano. */
+  function destacar(c: Cambios) {
+    const quieto = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const vistas = (l: Part[]) => l.filter((p) => !ocultas.has(p.layer!));
+    if (pestana === 'd3') {
+      const items = ([['new', c.nuevas], ['edit', c.cambiadas], ['del', c.quitadas]] as const).flatMap(([kind, l]): FlashItem[] => {
+        const v = vistas(l);
+        if (v.length <= 24) return v.map((p) => ({ ...partBounds(p), kind }));
+        // muchas cajas superpuestas no dejan ver nada: una por mueble
+        const grupos = new Map<string, Part[]>();
+        for (const p of v) grupos.set(p.group!, [...(grupos.get(p.group!) ?? []), p]);
+        return [...grupos.values()].slice(0, 60).map((g) => ({ ...boundsOf(g), kind }));
+      });
+      visor.flash(items, DESTACADO, quieto);
+      return;
+    }
+    const muebles = new Set([...c.nuevas, ...c.cambiadas].map((p) => p.group!));
+    if (pestana === 'planos') { lienzo.destacar(muebles, DESTACADO); return; }
+    const l = Array.from($('muebles').querySelectorAll<HTMLElement>('[data-mueble]')).filter((b) => muebles.has(b.dataset.mueble!));
+    l.forEach((b) => b.classList.add('cambiado'));
+    setTimeout(() => l.forEach((b) => b.classList.remove('cambiado')), DESTACADO);
+  }
+  /** Vuelve a pintar una zona sin perder su desplazamiento, sus desplegables ni el foco del teclado. */
+  function conservando(zonas: string[], f: () => void) {
+    const antes = zonas.map((z) => [$(z), $(z).scrollTop, $(z).scrollLeft] as const), foco = document.activeElement as HTMLElement | null;
+    const caja = foco && zonas.map((z) => $(z)).find((z) => z !== foco && z.contains(foco)), texto = foco?.textContent, abierto = !!$('ficha').querySelector('details[open]');
+    f();
+    if (abierto) $('ficha').querySelector('details')?.setAttribute('open', '');
+    for (const [z, y, x] of antes) { z.scrollTop = y; z.scrollLeft = x; }
+    if (caja && !foco.isConnected) {
+      const l = Array.from(caja.querySelectorAll<HTMLElement>('button, summary'));
+      (l.find((b) => (foco.dataset.mueble ? b.dataset.mueble === foco.dataset.mueble : b.textContent === texto)) ?? (foco.tagName === 'SUMMARY' ? l.find((b) => b.tagName === 'SUMMARY') : null))?.focus({ preventScroll: true });
+    }
+  }
+  return function aplicar(nuevo: Publico, agente: boolean) {
+    const c = comparar(pub, nuevo), vacio = !pub.piezas.length && !casa.plan, antes = casa.muebles.find((m) => m.nombre === elegido), nombreHoja = hojas()[hoja]?.nombre;
+    pub = nuevo;
+    if (hayCambios(c)) {
+      casa = leerCasa(pub); notas = notasUbicadas(casa); proyecto = comoProyecto(pub); rotulos = rotulosNotas(casa, notas);
+      if (sala && !hab()) sala = '';
+      // la selección sigue al mueble aunque le cambien el nombre; si ya no existe, se suelta
+      if (antes && !casa.muebles.some((m) => m.nombre === elegido)) {
+        const ids = new Set(antes.piezas.map((p) => p.id));
+        elegido = casa.muebles.find((m) => m.piezas.some((p) => ids.has(p.id)))?.nombre ?? null;
+      }
+      hoja = Math.max(0, hojas().findIndex((x) => x.nombre === nombreHoja));
+      visor.setGrid(!casa.plan);
+      conservando(['ficha', 'planos', 'hojas', 'detalle', 'muebles'], () => {
+        pintarSalas(); pintarCapas(); pintarFicha();
+        (document.querySelector('.barra') as HTMLElement).hidden = !casa.plan && pestana !== 'd3';
+        if (pestana === 'd3') pintar3d(); else if (pestana === 'planos') pintarPlano(hojas()[hoja]?.nombre === nombreHoja); else pintarMuebles();
+      });
+      // única excepción a no mover la cámara: el proyecto estaba vacío y nadie la había movido, así que no había nada que mirar
+      if (vacio && !tocado) encuadre();
+      destacar(c);
+    }
+    pintarTitulo();
+    const texto = resumir(c, agente);
+    if (texto) avisar(texto);
+  };
 }
 
 /** Dirección para mirar un mueble: desde el centro de su habitación y algo desde arriba. */

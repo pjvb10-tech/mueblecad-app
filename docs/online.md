@@ -45,6 +45,7 @@ online/
     app.ts            rutas, sesión y visor
     proyectos.ts      única puerta para leer y escribir proyectos (panel y agentes)
     cuentas.ts        altas, vínculo con Google, borrado y administración
+    correos.ts        lectura y comparación de correos
     google.ts         entrada con Google (OpenID Connect)
     oauth.ts          servidor de autorización para los agentes
     clientes.ts       qué programas pueden conectarse
@@ -53,6 +54,7 @@ online/
     limites.ts        todos los topes
     migraciones/      SQL, en orden
   web/                entrada y panel, autorización, visor y páginas legales
+                      (envivo.ts, consulta periódica; cambios.ts, qué cambió)
 ```
 
 - **Se reutiliza** `src/core`, el visor 3D (`src/web/viewer.ts`) y las herramientas del MCP de escritorio (`server/mcp*.ts`), que trabajan sobre un proyecto en memoria.
@@ -75,6 +77,7 @@ Están en `online/servidor/limites.ts`; el máximo de proyectos es la constante 
 | Agentes conectados | 20 por cuenta |
 | Llamadas de agentes | 60 por minuto cada uno, 100 por minuto y 3.000 por día entre todos los de una cuenta |
 | Altas | 5 cuentas al día por dirección |
+| Personas invitadas | 100, y 60 invitaciones por hora |
 
 Se comprueban dentro de la transacción que guarda: primero se bloquea la fila del usuario y después un candado global, así que ni las subidas ni las altas simultáneas los sobrepasan. Al llegar a un tope se rechaza con un mensaje y nunca se borra nada solo. Con la plataforma llena no se crean cuentas ni se guarda más, pero lo que hay sigue abriéndose.
 
@@ -90,6 +93,16 @@ Si cambia la lista blanca hay que subir `VERSION_PUBLICO`: las copias guardadas 
 
 El `.mcad` guarda los acabados por orientación (norte, sur…), no por muro. En el panel se pueden agregar notas por proyecto, de una habitación o de un muro concreto. Con «Acabado por definir», ese muro se dibuja liso en el 3D y con borde discontinuo en los planos. Las notas viven solo en la versión en línea y se conservan al reemplazar el archivo. Si el muro anotado deja de existir, la nota se sigue mostrando sin señalarlo, y al editarla el panel avisa.
 
+### Personas invitadas
+
+Con `REGISTRO=lista`, quien administra decide desde el panel (Administración → Personas invitadas) quién puede crear una cuenta con Google. Rige de inmediato, sin tocar Vercel ni volver a publicar. Los correos de `CORREOS_PERMITIDOS` aparecen ahí como fijos y siguen valiendo.
+
+- **La lista decide quién crea una cuenta, no quién entra a la suya.** Quitar una invitación, o un correo de la variable, impide crear una cuenta nueva; si la persona ya tiene una, conserva el acceso y sus proyectos. Para cortarlo se usa «Suspender», que la pantalla ofrece ahí mismo. Nada de esto borra proyectos.
+- Al borrar su cuenta, la persona se lleva también su invitación: para volver necesita otra. Un correo de la variable no se borra solo.
+- Los correos se comparan sin distinguir mayúsculas y, en Gmail, sin los puntos ni lo que sigue a un «+».
+- El sitio no envía correos: tras invitar ofrece copiar la dirección. Solo quien administra ve la lista, y los correos no van en direcciones ni en registros.
+- Las invitaciones no reservan lugar: si se llegó a `MAX_USUARIOS`, quien falta por entrar tendrá que esperar.
+
 ### Compartir
 
 | Al crear el enlace | Sin cuenta | Con cuenta |
@@ -98,6 +111,36 @@ El `.mcad` guarda los acabados por orientación (norte, sur…), no por muro. En
 | **Ver y hacer una copia** | Ve el proyecto | Además puede crear una copia propia y modificarla |
 
 Todo lo compartido, también por MCP y al copiar, sale de la versión pública filtrada. No hay ninguna operación que escriba en el proyecto original. Revocar o dejar vencer el enlace, o suspender la cuenta del dueño, corta el acceso desde la siguiente petición; las copias ya hechas permanecen.
+
+### Cambios en vivo
+
+El visor abierto muestra solo, sin recargar, lo que se guarda por MCP o desde el panel. Conserva la cámara, la pestaña, la habitación, la hoja y el zoom del plano, las capas, el desplazamiento y el mueble elegido (también si le cambian el nombre). Avisa con una frase, por ejemplo «Tu agente agregó 3 piezas en «Mesón»», y resalta por 4 segundos lo nuevo en verde, lo modificado en naranja y lo quitado en rojo; con `prefers-reduced-motion`, sin pulso. La cámara solo se acomoda en un caso: si el proyecto estaba vacío y nadie la había movido.
+
+**Cómo.** Se repite la misma lectura del visor con `If-None-Match`: sin cambios vuelve un 304 vacío y, si cambió, el contenido viene en esa respuesta. No hay una dirección aparte para la revisión: habría que duplicar los permisos y hacer una segunda petición, y entre ambas el proyecto podría cambiar. Tampoco SSE ni WebSocket: mantendrían la función ocupada y a Neon despierto. Hay una sola consulta a la vez y cada una lleva su turno: lo que llega tarde se descarta.
+
+| Sin cambios desde hace | Visor | Lista de proyectos del panel |
+|---|---|---|
+| menos de 1 minuto | cada 2,5 s | cada 5 s |
+| de 1 a 3 minutos | cada 6 s | cada 20 s |
+| más de 3 minutos | cada 15 s | cada 20 s |
+| sin cambios **ni gestos** | se detiene a los 10 minutos | se detiene a los 5 minutos |
+
+- Con la pestaña oculta no se consulta. Al volver, o al tocar cualquier parte si está «En pausa», se consulta enseguida.
+- Ante un error espera 5, 10, 20, 40 y 60 segundos, o lo que pida `Retry-After`. Tras un cambio pesado espera el triple de lo que tardó en llegar y dibujarse.
+- Si el enlace se revoca o vence, o la sesión se cierra, deja de consultar para siempre y lo avisa; lo que ya se había cargado sigue en pantalla.
+- Leer no tiene límite por dirección IP ni escribe en la base, así que varias personas en la misma red no se estorban.
+- El aviso se calcula en el navegador comparando las dos versiones públicas. Solo quien es dueño recibe la cabecera `x-cambio: agente`; quien mira por un enlace lee «Se agregaron 3 piezas» y no se entera de cambios que no puede ver, como los precios (salvo por la fecha de actualización, igual que antes).
+- La lista del panel espera si hay un diálogo abierto o una acción en curso.
+
+**Consumo aproximado.** A Neon no lo mantiene despierto la cantidad de consultas sino que haya alguna cada menos de 5 minutos; por eso lo que ahorra es detenerse.
+
+| Visor abierto | Peticiones | Neon despierto |
+|---|---|---|
+| 1 hora con el agente cambiando cosas sin parar | hasta 1.440 | 1 hora = 0,25 de las 100 horas de cómputo al mes |
+| 1 hora sin cambios, pero con alguien usándolo | unas 270 | 1 hora |
+| Pestaña olvidada a la vista | unas 72 en total | unos 15 minutos, y nada más |
+
+El plan gratuito de Neon da para unas 400 horas al mes despierto con el cómputo mínimo, entre todas las cuentas y contando a los agentes; varias personas a la vez comparten la misma hora. Vercel Hobby incluye un millón de peticiones: unas 690 horas al ritmo máximo. Cada 304 son tres consultas SQL mínimas (dos por enlace). Cada cambio visto descarga la versión pública comprimida completa: es lo que cuenta para los 5 GB de salida de Neon y crece con el tamaño del proyecto.
 
 ### Agentes (MCP)
 
@@ -125,9 +168,9 @@ De las 110 del escritorio quedan fuera las que leen o escriben archivos o depend
 ### Seguridad
 
 - **Enlace**: secreto de 256 bits detrás de `#`, que el navegador no envía en la dirección; viaja en la cabecera `X-Enlace`. En la base solo queda su resumen SHA-256, así que no se puede volver a mostrar. Si el visitante entra con Google desde el visor, el servidor guarda cuál es el enlace, no su secreto, y nada de eso va a Google.
-- **Caché**: el navegador guarda copia, pero con `private, no-cache` debe preguntar antes de usarla, y esa respuesta (304) también comprueba el permiso. Una página ya abierta sigue en pantalla hasta recargarla.
+- **Caché**: el navegador guarda copia, pero con `private, no-cache` debe preguntar antes de usarla, y esa respuesta (304) también comprueba el permiso. Una página ya abierta conserva en pantalla lo último que cargó, pero deja de recibir cambios.
 - **Respuesta única** para enlaces inexistentes, mal escritos, caducados y revocados.
-- **Entrar con Google**: código con PKCE, `state` y `nonce`, todo en el servidor; se validan firma, emisor, destinatario, vencimiento y correo verificado. La cuenta se reconoce por el identificador de Google (`sub`), nunca por el correo, y no se vincula nada automáticamente: quien entró con clave agrega su Google desde el panel (con registro por lista, ese correo también debe estar en ella).
+- **Entrar con Google**: código con PKCE, `state` y `nonce`, todo en el servidor; se validan firma, emisor, destinatario, vencimiento y correo verificado. La cuenta se reconoce por el identificador de Google (`sub`), nunca por el correo, y no se vincula nada automáticamente: quien entró con clave agrega su Google desde el panel.
 - **Sesión**: cookie `__Host-` con HttpOnly, Secure y SameSite=Strict; comprobación de `Origin` y ficha anti-CSRF en cada escritura; 10 intentos con clave por dirección cada 15 minutos.
 - **Páginas**: `noindex`, sin marcos, `Referrer-Policy: no-referrer`, política de contenido sin código incrustado, sin analítica ni recursos de terceros.
 
@@ -136,6 +179,7 @@ De las 110 del escritorio quedan fuera las que leen o escriben archivos o depend
 | Dato | Hasta cuándo |
 |---|---|
 | Identificador y correo de Google (ni nombre ni foto), o resumen de la clave | Hasta borrar la cuenta o desvincular |
+| Personas invitadas: correo, nota, quién invitó y cuándo | Hasta quitarlas o hasta que la persona borre su cuenta |
 | Proyectos, texturas, notas e historial | Hasta borrarlos |
 | Enlaces: resumen, etiqueta, permiso y vencimiento | Con el proyecto |
 | Agentes: nombre, permisos, conexión y último uso; tokens como resumen | Desconectados, 7 días |
@@ -163,8 +207,8 @@ El Google de las pruebas es simulado (`online/pruebas.ts`).
 | `DATABASE_URL` | Base de Neon, dirección *pooled* con `sslmode=require`. También en el equipo al usar `online:admin` | No funciona |
 | `URL_PUBLICA` | Dirección del sitio, por ejemplo `https://ejemplo.vercel.app`. Es la identidad del servidor ante los agentes: **si cambia, hay que volver a conectarlos** | La de producción que informa Vercel |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Entrar con Google | El botón queda deshabilitado; se entra con clave |
-| `REGISTRO` | `abierto` (cualquier cuenta de Google) o `lista` | `lista` |
-| `CORREOS_PERMITIDOS` | Con `lista`: correos separados por comas. Se comprueba en cada entrada | No entra nadie con Google |
+| `REGISTRO` | Quién puede **crear** una cuenta: `abierto` (cualquiera con Google) o `lista` | `lista` |
+| `CORREOS_PERMITIDOS` | Con `lista`: correos separados por comas que pueden crear cuenta, además de los invitados desde el panel. Sirve de respaldo | Solo los invitados desde el panel |
 | `MAX_USUARIOS` | Máximo de cuentas | 30 |
 | `CONTACTO_PUBLICO` | Correo o dirección https para las páginas legales | Enlace al repositorio |
 
@@ -176,7 +220,7 @@ Van en Production. Las vistas previas no deben apuntar a la base real.
 2. Crear un cliente OAuth de tipo aplicación web con la URI de redirección exacta `https://<sitio>/api/google/callback` (y `http://localhost:5180/api/google/callback` para probar en local).
 3. Poner el identificador y el secreto en las variables, y volver a publicar.
 
-Mientras la aplicación esté en modo de prueba en Google, solo entran los usuarios de prueba que se agreguen ahí, aunque `REGISTRO` sea `abierto`.
+Si instalas tu propia copia: mientras la aplicación esté en modo de prueba en Google, solo entran los usuarios de prueba que se agreguen ahí, aunque `REGISTRO` sea `abierto` o estén invitados en el panel.
 
 ### Primera vez
 

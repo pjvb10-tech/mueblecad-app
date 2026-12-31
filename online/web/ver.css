@@ -7,6 +7,15 @@ header { background: var(--panel); border-bottom: 1px solid var(--line); padding
 #cuenta { border: 0; border-radius: 14px; padding: 20px; width: 440px; max-width: calc(100vw - 24px); box-shadow: 0 20px 50px rgba(15,23,42,.3); } #cuenta[open] { display: grid; gap: 12px; } #cuenta::backdrop { background: rgba(15,23,42,.45); } #cuenta h2 { font-size: 18px; } #cuenta button { width: 100%; } #cuenta div { display: grid; gap: 8px; }
 h1 { font-size: 17px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .titulo small { display: block; font-size: 13px; line-height: 1.3; }
+.estado { display: flex; align-items: center; gap: 8px; } .estado small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* el rótulo es pequeño, pero al tocarlo responde un área de 44 px; y en pausa sirve cualquier toque en la página */
+#vivo { position: relative; flex: none; min-height: 0; min-width: 0; padding: 0; border: 0; background: none; font-size: 13px; font-weight: 600; line-height: 1.3; color: #15803d; white-space: nowrap; opacity: 1; }
+#vivo::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: currentColor; } #vivo::after { content: ''; position: absolute; inset: -14px -6px; }
+#vivo.pausa, #vivo.error { color: var(--warn); } #vivo.pausa { text-decoration: underline; text-underline-offset: 2px; } #vivo.fin { color: var(--muted); }
+.novedades { position: relative; height: 0; z-index: 3; pointer-events: none; }
+#novedad { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); width: max-content; max-width: min(520px, calc(100% - 24px)); background: #14532d; color: #fff; border-radius: 10px; padding: 9px 14px; font-size: 14px; font-weight: 600; box-shadow: 0 6px 20px rgba(15,23,42,.25); overflow-wrap: anywhere; animation: asomar .2s ease-out; }
+#novedad.fija { background: var(--warn-bg); color: var(--warn); }
+@keyframes asomar { from { opacity: 0; } }
 nav { display: flex; }
 nav button { flex: 1; border: 0; border-radius: 0; background: none; border-bottom: 3px solid transparent; padding: 8px 4px; }
 nav button[aria-current] { color: var(--accent); border-color: var(--accent); font-weight: 600; }
@@ -30,6 +39,9 @@ footer { background: var(--warn-bg); color: var(--warn); font-weight: 600; font-
 .lbl.tag.wall { background: #fef9c3; border-color: #ca8a04; color: #854d0e; }
 .lbl.tag.door { background: #ffedd5; border-color: #d97706; color: #9a3412; }
 
+#plano svg .cambiado { stroke: #16a34a; stroke-width: 4; fill: rgba(22,163,74,.22); animation: latir 1s ease-in-out infinite; } #muebles li button.cambiado { background: #dcfce7; }
+@keyframes latir { 50% { stroke-opacity: .35; fill-opacity: .4; } }
+@media (prefers-reduced-motion: reduce) { #novedad, #plano svg .cambiado { animation: none; } }
 #planos { overflow-y: auto; display: flex; flex-direction: column; }
 #planos[hidden] { display: none; }
 .hojas { display: flex; gap: 8px; overflow-x: auto; padding: 8px 12px; flex: none; } .hojas:empty { display: none; }

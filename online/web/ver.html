@@ -15,7 +15,7 @@
   <main id="espera"><div class="logo">Mueble<span>CAD</span></div><p id="esperaTexto" role="status">Cargando el proyecto…</p><button id="reintentar" hidden>Reintentar</button></main>
   <div id="app" hidden>
     <header>
-      <div class="titulo"><div><h1 id="nombre"></h1><small id="fecha" class="tenue"></small></div><button id="miAgente"></button></div>
+      <div class="titulo"><div><h1 id="nombre"></h1><div class="estado"><button id="vivo" type="button" hidden disabled></button><small id="fecha" class="tenue"></small></div></div><button id="miAgente"></button></div>
       <nav aria-label="Secciones">
         <button data-tab="d3" aria-current="page">Vista 3D</button><button data-tab="planos">Planos</button><button data-tab="muebles">Muebles</button>
       </nav>
@@ -25,6 +25,7 @@
       <button id="capasBtn" aria-expanded="false" aria-controls="capas">Mostrar</button>
       <div id="capas" hidden></div>
     </div>
+    <div class="novedades"><p id="novedad" role="status" hidden></p></div>
     <section id="d3" aria-label="Vista 3D">
       <canvas id="lienzo3d"></canvas>
       <div class="flotante"><button id="encuadrar">Encuadrar</button><button id="arriba">Desde arriba</button></div>

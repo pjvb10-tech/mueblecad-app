@@ -41,6 +41,9 @@ export interface Limites {
   registrosPorHora: number;
   registrosPorDia: number;
   altasPorDia: number;
+  /** Personas invitadas desde el panel de administración. */
+  invitados: number;
+  invitacionesPorHora: number;
 }
 
 /** Pensados para lo gratuito de Neon: 1 GB, 5 GB de salida y 100 horas de cómputo al mes. */
@@ -73,4 +76,6 @@ export const LIMITES: Limites = {
   registrosPorHora: 30,
   registrosPorDia: 500,
   altasPorDia: 5,
+  invitados: 100,
+  invitacionesPorHora: 60,
 };

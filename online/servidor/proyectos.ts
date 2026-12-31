@@ -205,6 +205,8 @@ export function crearProyectos(bd: BD, lim: Limites) {
     await propio(bd.q, usuario, id, 'id');
     return bd.q('select revision, nombre, motivo, actualizado, creada as reemplazada from versiones where proyecto_id = $1 order by revision desc', [id]);
   }
+  /** Si el último cambio lo hizo un agente: sus motivos llevan delante el nombre del programa («Claude: mover un mueble»); los del panel, no. */
+  const ultimoDeAgente = async (id: string): Promise<boolean> => !!(await bd.q('select v.motivo from versiones v join proyectos p on p.id = v.proyecto_id and v.revision = p.revision - 1 where p.id = $1', [id]))[0]?.motivo.includes(': ');
   /** Vuelve a una versión anterior; la actual queda en el historial, así que también se puede deshacer. */
   const restaurar = (usuario: string, id: string, a: number, o: { revision?: number; motivo?: string } = {}) => modificar(usuario, id, { revision: o.revision, motivo: o.motivo ?? `Restaurar la revisión ${a}` }, async (e, q) => {
     const [v] = Number.isInteger(a) ? await q('select contenido, catalogo, notas from versiones where proyecto_id = $1 and revision = $2', [id, a]) : [];
@@ -262,5 +264,5 @@ export function crearProyectos(bd: BD, lim: Limites) {
   /** Lanza si el proyecto no es del usuario. */
   const exigir = (usuario: string, id: string) => propio(bd.q, usuario, id, 'id');
 
-  return { modificar, crear, listar, exigir, archivo, resumen: resumenDe, uno, leer, versiones, restaurar, textura, borrar, crearEnlace, revocarEnlace, publicado, topeDe, pesoTotal };
+  return { modificar, crear, listar, exigir, archivo, resumen: resumenDe, uno, leer, versiones, ultimoDeAgente, restaurar, textura, borrar, crearEnlace, revocarEnlace, publicado, topeDe, pesoTotal };
 }

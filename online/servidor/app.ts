@@ -205,6 +205,8 @@ export function crearApp(bd: BD, parcial: Partial<Opciones> & { limites?: Limite
     }
     if (seccion === 'admin') {
       if (es('GET', 1)) return json(await cuentas.estadisticas(usuario));
+      if (es('POST', 2) && id === 'invitados') return json(await cuentas.invitar(usuario, await leerJson(req, 4096)), 201);
+      if (es('DELETE', 3) && id === 'invitados' && UUID.test(sub)) { await cuentas.quitarInvitado(usuario, sub); return json({ ok: true }); }
       if (es('PUT', 2) && UUID.test(id)) { await cuentas.suspender(usuario, id, (await leerJson(req, 1024)).suspender === true); return json(await cuentas.estadisticas(usuario)); }
     }
     if (seccion === 'agentes') {
@@ -225,7 +227,11 @@ export function crearApp(bd: BD, parcial: Partial<Opciones> & { limites?: Limite
     }
     if (seccion === 'proyectos') {
       const uno = async (pid: string, estado = 200, mas = {}) => json({ ...mas, proyecto: await proyectos.uno(usuario, pid) }, estado);
-      if (es('GET', 1)) return json({ proyectos: await proyectos.listar(usuario) });
+      if (es('GET', 1)) {
+        // el panel abierto repite esta consulta con la huella de lo que ya tiene: sin cambios, la respuesta va vacía
+        const datos = { proyectos: await proyectos.listar(usuario) }, etag = `"${resumen(JSON.stringify(datos)).slice(0, 32)}"`;
+        return req.headers.get('if-none-match')?.replace(/^W\//, '') === etag ? new Response(null, { status: 304, headers: { etag, 'cache-control': 'no-store' } }) : json(datos, 200, { etag });
+      }
       if (es('POST', 1)) return uno(await proyectos.crear(usuario, { project: abrirMcad(await leerCuerpo(req, lim.cuerpo), lim), catalogo: [], notas: [] }), 201);
       if (id && UUID.test(id)) {
         // el panel manda la revisión que está mostrando; sin ella se acepta, como en la primera versión
@@ -236,7 +242,13 @@ export function crearApp(bd: BD, parcial: Partial<Opciones> & { limites?: Limite
           return uno(id);
         }
         if (es('DELETE', 2)) { await proyectos.borrar(usuario, id); return json({ ok: true }); }
-        if (sub === 'ver' && (es('GET', 3) || (es('GET', 4) && huella(extra)))) { await proyectos.exigir(usuario, id); return entregar(req, id, huella(extra)); }
+        if (sub === 'ver' && (es('GET', 3) || (es('GET', 4) && huella(extra)))) {
+          await proyectos.exigir(usuario, id);
+          const r = await entregar(req, id, huella(extra));
+          // solo a quien es dueño: quien mira por un enlace no sabe si hay agentes de por medio
+          if (r.status === 200 && !extra && await proyectos.ultimoDeAgente(id)) r.headers.set('x-cambio', 'agente');
+          return r;
+        }
         if (sub === 'muros' && es('GET', 3)) return json({ habitaciones: murosPorHabitacion((await proyectos.leer(usuario, id)).project.plan) });
         if (sub === 'notas' && es('PUT', 3)) {
           const notas = leerNotas((await leerJson(req)).notas, lim);

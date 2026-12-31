@@ -49,7 +49,10 @@ export class Lienzo {
   /** mm por píxel con que se verá entero algo de `w` × `h` mm. */
   escalaPara(w: number, h: number) { return Math.max(w / Math.max(1, this.caja.clientWidth), h / Math.max(1, this.caja.clientHeight)); }
 
-  mostrar(p: Plano) {
+  /** `conservar`: es la misma hoja con cambios; se mantiene el zoom y el lugar que se estaba mirando. */
+  mostrar(p: Plano, conservar = false) {
+    const a = this.plano?.caja, entera = !a || (this.k === this.kAjuste && this.cx === a.x + a.w / 2 && this.cy === a.y + a.h / 2);
+    const fija = conservar && !entera ? { k: this.k, cx: this.cx, cy: this.cy } : null;
     this.plano = p;
     this.tam = { w: Math.max(1, this.caja.clientWidth), h: Math.max(1, this.caja.clientHeight) };
     this.svg.replaceChildren();
@@ -90,6 +93,7 @@ export class Lienzo {
     this.fijos.sort((a, b) => orden.indexOf(claseDe(a.e)) - orden.indexOf(claseDe(b.e)));
     for (const f of this.fijos) for (const o of f.opciones) o.ancho = Math.max(...Array.from(o.nodo.children, (t) => (t as SVGTSpanElement).getComputedTextLength()));
     this.ajustar();
+    if (fija) Object.assign(this, fija);
   }
 
   ajustar() {
@@ -126,6 +130,13 @@ export class Lienzo {
   marcar(mueble: string | null) {
     this.svg.querySelectorAll('.elegido').forEach((e) => e.classList.remove('elegido'));
     if (mueble) this.svg.querySelectorAll(`[data-mueble="${CSS.escape(mueble)}"]`).forEach((e) => e.classList.add('elegido'));
+  }
+
+  /** Resalta por un momento los muebles que cambiaron. */
+  destacar(muebles: Set<string>, ms: number) {
+    const l = Array.from(this.svg.querySelectorAll('.mueble[data-mueble], .colgado[data-mueble]')).filter((e) => muebles.has(e.getAttribute('data-mueble')!));
+    l.forEach((e) => e.classList.add('cambiado'));
+    setTimeout(() => l.forEach((e) => e.classList.remove('cambiado')), ms);
   }
 
   private pintar() {

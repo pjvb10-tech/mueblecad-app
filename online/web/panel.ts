@@ -4,6 +4,7 @@ import { pintarAgentes } from './agentes';
 import { $, api, boton, botonCopiar, campo, el, fecha, fechaHora, ponerCsrf, SinSesion, tomarAviso } from './dom';
 import { mcadFileName } from '../../src/core/mcad';
 import { botonGoogle, pintarEntrada } from './entrada';
+import { atender, EnVivo, RITMO_PANEL } from './envivo';
 
 interface Enlace { id: string; etiqueta: string; creado: string; caduca: string | null; caducado: boolean; copia: boolean }
 interface Compartido { id: string; nombre: string; actualizado: string; copia: boolean; caduca: string | null }
@@ -34,6 +35,7 @@ async function hacer(progreso: string, f: () => Promise<string | void>) {
 
 // --- entrada ---
 async function salirDePantalla(aviso = '') {
+  dejarDeSeguir(); dejarDeSeguir = () => {};
   $('panel').hidden = true; $('entrada').hidden = false;
   await pintarEntrada($('formulario'), { volver: '/', aviso, listo: iniciar });
 }
@@ -44,6 +46,7 @@ async function iniciar() {
     ponerCsrf(s.csrf); limites = s.limites; cuenta = s.cuenta; conGoogle = s.google; urlMcp = s.mcp;
     await cargar();
     $('entrada').hidden = true; $('panel').hidden = false;
+    seguirProyectos();
     if (aviso) decir(aviso);
     if (location.hash.length > 1) document.querySelector(location.hash.replace(/[^#\w]/g, ''))?.scrollIntoView();
   } catch (e) { await salirDePantalla(e instanceof SinSesion ? aviso : (e as Error).message); }
@@ -83,7 +86,7 @@ async function descargarTodo(): Promise<string> {
 function dialogoBorrarCuenta() {
   const t = el('input'), mal = el('p', 'error'); t.autocomplete = 'off'; t.required = true;
   const b = el('button', 'peligro', 'Borrar todo');
-  abrirDialogo('Borrar mi cuenta', [el('p', '', 'Se borrarán tus proyectos, su historial, tus enlaces y el acceso de tus agentes. No se puede deshacer. Las copias que otras personas hicieron con tu permiso no se borran.'), campo('Escribe BORRAR para confirmar', t), mal], [cerrar(), b], async () => {
+  abrirDialogo('Borrar mi cuenta', [el('p', '', 'Se borrarán tus proyectos, su historial, tus enlaces y el acceso de tus agentes. No se puede deshacer. Las copias que otras personas hicieron con tu permiso no se borran. Si el sitio funciona por invitación, necesitarás otra para volver.'), campo('Escribe BORRAR para confirmar', t), mal], [cerrar(), b], async () => {
     try { await api('DELETE', 'cuenta', JSON.stringify({ confirmar: t.value.trim() })); dialogo.close(); await salirDePantalla('Tu cuenta y tus datos se borraron.'); } catch (e) { mal.textContent = (e as Error).message; }
   });
 }
@@ -92,24 +95,100 @@ function dialogoBorrarCuenta() {
 async function pintarAdmin() {
   $('admin').hidden = !cuenta.admin;
   if (!cuenta.admin) return;
-  const a = await api('GET', 'admin') as { cuentas: { id: string; nombre: string; creado: string; admin: boolean; suspendida: boolean; proyectos: number; bytes: number }[]; maximo: number; bytes: number; tope: number; registro: string };
+  const a = await api('GET', 'admin') as { cuentas: { id: string; nombre: string; creado: string; admin: boolean; suspendida: boolean; proyectos: number; bytes: number }[]; maximo: number; bytes: number; tope: number; registro: string } & Invitaciones;
   $('adminCaja').replaceChildren(
     el('p', '', `${a.cuentas.length} de ${a.maximo} cuentas · ${mb(a.bytes)} de ${mb(a.tope)} usados · registro ${a.registro === 'abierto' ? 'abierto' : 'por lista'}`),
     el('ul', 'lineas', ...a.cuentas.map((c) => el('li', '',
       el('span', '', c.nombre, el('small', '', `${c.suspendida ? 'Suspendida · ' : ''}${c.proyectos} ${c.proyectos === 1 ? 'proyecto' : 'proyectos'} · ${mb(c.bytes)} · desde ${fecha(c.creado)}`)),
       ...(c.admin ? [el('small', 'tenue', 'Administra')] : [c.suspendida
         ? boton('Reactivar', () => hacer('Reactivando…', async () => { await api('PUT', `admin/${c.id}`, JSON.stringify({ suspender: false })); return 'Cuenta reactivada.'; }))
-        : boton('Suspender', () => confirmar('Suspender cuenta', `${c.nombre} no podrá entrar, y sus agentes y enlaces dejarán de funcionar. No se borra nada y puedes reactivarla.`, 'Suspender', () => hacer('Suspendiendo…', async () => { await api('PUT', `admin/${c.id}`, JSON.stringify({ suspender: true })); return 'Cuenta suspendida.'; })), 'peligro')])))));
+        : boton('Suspender', () => confirmar('Suspender cuenta', `${c.nombre} no podrá entrar, y sus agentes y enlaces dejarán de funcionar. No se borra nada y puedes reactivarla.`, 'Suspender', () => suspender(c.id)), 'peligro')])))),
+    seccionInvitados(a, a.registro === 'abierto', a.cuentas.length >= a.maximo));
+}
+
+interface CuentaDe { id: string; admin: boolean; suspendida: boolean }
+interface Invitaciones { invitados: { id: string; correo: string; nota: string; creado: string; cuenta: CuentaDe | null }[]; fijos: { correo: string; cuenta: CuentaDe | null }[]; maximoInvitados: number }
+const suspender = (id: string) => hacer('Suspendiendo…', async () => { await api('PUT', `admin/${id}`, JSON.stringify({ suspender: true })); return 'Cuenta suspendida. Puedes reactivarla cuando quieras.'; });
+
+/** Quién puede crear una cuenta con Google. Rige de inmediato, sin volver a publicar el sitio. */
+function seccionInvitados(a: Invitaciones, abierto: boolean, lleno: boolean) {
+  const correo = el('input'), nota = el('input'), mal = el('p', 'error');
+  correo.type = 'email'; correo.required = true; correo.autocomplete = 'off'; correo.placeholder = 'nombre@ejemplo.com'; correo.maxLength = 254;
+  correo.setAttribute('autocapitalize', 'none'); correo.spellcheck = false;
+  nota.maxLength = 80; nota.autocomplete = 'off'; nota.placeholder = 'Por ejemplo: maestro de la obra';
+  mal.setAttribute('role', 'alert');
+  const b = enviar('Invitar'), f = el('form', 'invitar', campo('Correo de Google', correo), campo('Nota (opcional)', nota), mal, b);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    mal.textContent = ''; b.disabled = true;
+    try {
+      const r = await api('POST', 'admin/invitados', JSON.stringify({ correo: correo.value, nota: nota.value })) as { correo: string; resultado: string };
+      await cargar();
+      dialogoInvitada(r);
+    } catch (x) { if (x instanceof SinSesion) await salirDePantalla(); else mal.textContent = (x as Error).message; } finally { b.disabled = false; }
+  };
+  const estado = (c: CuentaDe | null) => (!c ? 'Pendiente' : c.suspendida ? 'Ya entró · cuenta suspendida' : 'Ya entró');
+  const filas = [
+    ...a.invitados.map((i) => el('li', '', el('span', '', i.correo, el('small', '', [estado(i.cuenta), i.nota, `invitación del ${fecha(i.creado)}`].filter(Boolean).join(' · '))), boton('Quitar', () => dialogoQuitar(i), 'peligro'))),
+    ...a.fijos.map((i) => el('li', '', el('span', '', i.correo, el('small', '', `${estado(i.cuenta)} · fijo, se cambia en Vercel`)))),
+  ];
+  return el('div', 'invitados', el('h3', '', 'Personas invitadas'),
+    el('p', 'tenue', abierto ? 'El registro está abierto: cualquiera con una cuenta de Google puede crear la suya. Esta lista valdrá si vuelves al registro por lista.' : 'Solo estas personas pueden crear una cuenta con Google. Los cambios rigen de inmediato.'),
+    ...(lleno ? [el('p', 'aviso', 'Se llegó al máximo de cuentas: quien invites no podrá entrar hasta que se libere un lugar.')] : []),
+    f, filas.length ? el('ul', 'lineas', ...filas) : el('p', 'tenue', 'Todavía no hay personas invitadas.'));
+}
+function dialogoInvitada(r: { correo: string; resultado: string }) {
+  const url = `${location.origin}/`, i = el('input'); i.readOnly = true; i.value = url; i.onfocus = () => i.select();
+  const compartir = typeof navigator.share === 'function' ? [boton('Compartir…', () => navigator.share({ title: 'MuebleCAD', text: 'Te invité a MuebleCAD. Entra con «Continuar con Google».', url }).catch(() => {}))] : [];
+  const [titulo, texto] = r.resultado === 'nueva' ? ['Invitación guardada', `${r.correo} ya puede entrar con «Continuar con Google».`]
+    : r.resultado === 'con cuenta' ? ['Ya tiene cuenta', `${r.correo} ya creó su cuenta: no necesita invitación.`] : ['Ya estaba en la lista', `${r.correo} ya podía entrar con «Continuar con Google».`];
+  abrirDialogo(titulo, [el('p', '', texto), campo('Mándale esta dirección', i), el('p', 'tenue', 'MuebleCAD no envía correos: avísale tú.')], [cerrar('Listo'), ...compartir, botonCopiar(i, 'primario')]);
+}
+/** Quitar solo evita una cuenta nueva; si ya entró se explica y se ofrece suspenderla. */
+function dialogoQuitar(i: Invitaciones['invitados'][number]) {
+  const quitar = boton('Quitar invitación', () => { dialogo.close(); void hacer('Quitando…', async () => { await api('DELETE', `admin/invitados/${i.id}`); return 'Invitación quitada.'; }); }, 'peligro');
+  const c = i.cuenta, activa = c && !c.suspendida && !c.admin;
+  abrirDialogo('Quitar invitación', c
+    ? [el('p', '', `${i.correo} ya creó su cuenta. Quitar la invitación no le corta el acceso ni borra sus proyectos.`), ...(activa ? [el('p', '', 'Para que deje de entrar, suspende su cuenta: tampoco funcionarán sus agentes ni sus enlaces, y puedes reactivarla.')] : [])]
+    : [el('p', '', `${i.correo} no podrá crear una cuenta, salvo que la invites otra vez.`)],
+  [cerrar(), ...(activa ? [boton('Suspender cuenta', () => { dialogo.close(); void suspender(c.id); }, 'peligro')] : []), quitar]);
 }
 
 // --- proyectos ---
 async function cargar() {
   proyectos = (await api('GET', 'proyectos')).proyectos;
+  pendientes = null; lista?.descartar(); // una consulta que venía en camino traería la lista de antes
+  pintarProyectos();
+  await Promise.all([pintarCompartidos(), pintarCuenta(), pintarAgentes($('agentesCaja'), urlMcp, { hacer, confirmar })]);
+}
+function pintarProyectos() {
   $('cantidad').textContent = `${proyectos.length} de ${limites.proyectos} proyectos`;
   $('espacio').textContent = `${mb(proyectos.reduce((s, p) => s + p.bytes, 0))} de ${mb(limites.porUsuario)} usados`;
   $('lista').replaceChildren(...proyectos.map(tarjeta));
-  await Promise.all([pintarCompartidos(), pintarCuenta(), pintarAgentes($('agentesCaja'), urlMcp, { hacer, confirmar })]);
   if (!proyectos.length) $('lista').append(el('p', 'tenue', 'Sube un archivo .mcad guardado desde MuebleCAD para crear un enlace de solo lectura.'));
+}
+
+/** La lista refleja sola lo que crean o cambian los agentes. Con un diálogo abierto o una acción en curso espera a que termine. */
+let dejarDeSeguir = () => {}, lista: EnVivo<{ proyectos: Proyecto[] }> | undefined, pendientes: Proyecto[] | null = null;
+function ponerPendientes() {
+  if (!pendientes || dialogo.open || $<HTMLButtonElement>('subir').disabled) return;
+  const antes = new Map(proyectos.map((p) => [p.id, p.revision])), iguales = JSON.stringify(pendientes) === JSON.stringify(proyectos);
+  if (!iguales) {
+    const foco = document.activeElement, enLista = $('lista').contains(foco), donde = Array.from($('lista').children).findIndex((c) => c.contains(foco)), id = proyectos[donde]?.id;
+    proyectos = pendientes;
+    pintarProyectos();
+    proyectos.forEach((p, i) => { if (antes.get(p.id) !== p.revision) $('lista').children[i].classList.add('cambiada'); });
+    if (enLista) Array.from($('lista').children[proyectos.findIndex((p) => p.id === id)]?.querySelectorAll('button') ?? []).find((b) => b.textContent === foco!.textContent)?.focus({ preventScroll: true });
+  }
+  pendientes = null;
+}
+function seguirProyectos() {
+  dejarDeSeguir();
+  dejarDeSeguir = atender(lista = new EnVivo<{ proyectos: Proyecto[] }>('', {
+    ritmo: RITMO_PANEL,
+    pedir: (tengo, signal) => fetch('/api/proyectos', { headers: tengo ? { 'if-none-match': tengo } : {}, cache: 'no-store', signal }),
+    aplicar: (d) => { pendientes = d.proyectos; ponerPendientes(); },
+  }));
 }
 
 async function pintarCompartidos() {
@@ -181,6 +260,7 @@ const subirTexturas = (p: Proyecto, archivos: File[]) => hacer('Subiendo textura
 
 // --- diálogos ---
 const dialogo = $<HTMLDialogElement>('dialogo');
+dialogo.addEventListener('close', () => ponerPendientes());
 function abrirDialogo(titulo: string, cuerpo: Node[], acciones: HTMLElement[], enviar?: () => unknown) {
   const f = el('form', '', el('h2', '', titulo), ...cuerpo, el('div', 'acciones', ...acciones));
   f.onsubmit = (e) => { e.preventDefault(); void enviar?.(); };

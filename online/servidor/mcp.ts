@@ -47,7 +47,7 @@ export function crearMcp(bd: BD, lim: Limites, proyectos: Proyectos, compartidos
             if (!r.guardado) throw new Fallo(413, `La respuesta es demasiado larga (${t.length} caracteres). Pide menos: usa los filtros, limit y offset, o una herramienta más específica.`);
             t = `${t.slice(0, 2000)}… (respuesta recortada; el cambio sí se guardó)`;
           }
-          return { content: [{ type: 'text', text: r.revision === undefined ? t : `Revisión ${r.revision}${r.guardado ? ' (guardada; el visor la muestra al recargar)' : ''}\n${t}` }] };
+          return { content: [{ type: 'text', text: r.revision === undefined ? t : `Revisión ${r.revision}${r.guardado ? ' (guardada; si el visor está abierto, la muestra en unos segundos)' : ''}\n${t}` }] };
         } catch (e) {
           if (!(e instanceof Fallo) && 'code' in (e as object)) { console.error('MCP:', nombre, (e as { code?: string }).code); return { isError: true, content: [{ type: 'text', text: 'El servicio no está disponible por ahora. Inténtalo de nuevo en unos minutos.' }] }; }
           return { isError: true, content: [{ type: 'text', text: (e as Error).message.slice(0, 2000) }] };
